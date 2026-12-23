@@ -1,0 +1,8 @@
+{
+  "archives": {
+    "linux-arm64": "0a743a752bc9577bb88f3b4a73ca159025f5397d893754c868adaec1799b280c",
+    "linux-x86_64": "84c56ebaf9043debfb346ecb1e1463bfe58f95ad533884f2b26b890d7d7d91c7",
+    "macos-arm64": "37dc883a2d77a5331526331da3afc10ed796ebaae739c5d676e05614f3cd4d92"
+  },
+  "version": "0.0.20"
+}

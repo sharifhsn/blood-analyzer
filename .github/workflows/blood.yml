@@ -1,0 +1,157 @@
+name: Follow Blood releases
+on:
+  schedule:
+    - cron: '17 */4 * * *'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a passing update to GitHub
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: blood-release
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: github.repository == 'sharifhsn/blood-analyzer' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      candidate: ${{ steps.detect.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          plan=$(scripts/update-blood.py plan)
+          echo "candidate=$plan" >> "$GITHUB_OUTPUT"
+          if [[ -z "$plan" ]]; then echo "Already current" >> "$GITHUB_STEP_SUMMARY"; fi
+  build:
+    needs: plan
+    if: needs.plan.outputs.candidate != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-x64
+          - os: macos-15
+            target: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    env:
+      BLOOD_PLAN: ${{ needs.plan.outputs.candidate }}
+      BLOOD_JOBS: '3'
+      BLOOD_CALLS: 'off'
+      PLATFORM: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Apply the same pinned upgrade on both platforms
+        run: |
+          scripts/update-blood.py apply
+          python3 scripts/test-server-workflow.py
+          python3 scripts/test-update.py
+      - name: Check compiler and run the native suite
+        run: |
+          scripts/server check
+          scripts/server test
+      - name: Build and test the release server
+        run: |
+          scripts/build-server.sh "$PWD/local/build" --reuse
+          BLOOD_SEED="$(scripts/server seed)" BLOOD_LSP="$PWD/local/build/server/blood" LSP_ENCODING=utf-8 python3 scripts/protocol.py
+          mkdir -p release
+          mv local/build/server "release/$PLATFORM"
+          python3 scripts/package.py "$PLATFORM"
+          git add server
+          git write-tree >"release/$PLATFORM.tree"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            release/*.tar.gz
+            release/*.tree
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+  package:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      BLOOD_PLAN: ${{ needs.plan.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release
+          merge-multiple: true
+      - name: Check both builds used this source and pin the archives
+        run: |
+          scripts/update-blood.py apply
+          git add server
+          git write-tree | cmp - release/linux-x64.tree
+          cmp release/linux-x64.tree release/darwin-arm64.tree
+          python3 scripts/package.py --from-archives
+          node scripts/check-download.cjs
+      - name: Test and package editor clients
+        run: |
+          npm --prefix vscode ci
+          npm --prefix vscode test
+          npm --prefix vscode run package
+          mv vscode/*.vsix release/
+          rustup target add wasm32-wasip2
+          (cd zed && cargo build --locked --release --target wasm32-wasip2)
+          version=$(node -p 'require("./vscode/package.json").version')
+          git add zed
+          git archive --format=zip --prefix="blood-analyzer-zed-$version/" -o "release/blood-analyzer-zed-$version.zip" "$(git write-tree):zed"
+          cp scripts/install.sh release/
+          (cd release && sha256sum *.tar.gz *.zip *.vsix install.sh >SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: release/
+          compression-level: 0
+          retention-days: 7
+  release:
+    needs: [plan, package]
+    if: github.event_name == 'schedule' || inputs.publish
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      BLOOD_PLAN: ${{ needs.plan.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: release
+      - name: Reproduce the reviewed version changes
+        run: |
+          scripts/update-blood.py apply
+          git add server
+          git write-tree | cmp - release/linux-x64.tree
+          python3 scripts/package.py --from-archives
+          cmp scripts/install.sh release/install.sh
+          (cd release && sha256sum -c SHA256SUMS)
+          git add -u
+          git diff --cached --check
+      - name: Publish only if main has not moved
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/publish-release.sh

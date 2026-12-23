@@ -57,6 +57,12 @@ async function start(doc) {
         initializationFailedHandler:()=>false
       })
     await state.client.start()
+    const caps = state.client.initializeResult?.capabilities
+    if (clients.get(cwd) === state && caps && !caps.referencesProvider &&
+        !vscode.workspace.getConfiguration('bloodAnalyzer').get('serverPath', '').trim()) {
+      vscode.window.showWarningMessage(
+        'Blood Analyzer features are unavailable in '+folder.name+'. Check the project toolchain pin and update Blood Analyzer.')
+    }
     if (clients.get(cwd) === state) state.hints = require('./footprints.cjs').register(state.client,folder)
   } catch (e) {
     if (clients.get(cwd) !== state) return

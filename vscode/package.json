@@ -3,6 +3,7 @@
   "displayName": "Blood Analyzer",
   "description": "Native Blood completion, ownership information, rename, inlay hints, compiler diagnostics and quick fixes.",
   "version": "0.1.0",
+  "bloodVersion": "0.0.19",
   "publisher": "sharifhsn",
   "author": "Sharif (sharifhsn)",
   "license": "MIT",

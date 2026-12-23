@@ -104,7 +104,7 @@ priv fn lsp_recover_import(
 /// separate source sites as separate editor diagnostics while keeping the
 /// CLI's existing causal grouping for borrow, escape and ownership faults.
 priv fn lsp_issue_groups(issue: blood.query.QueryIssue) -> Option<Vec<blood.drive_core.Fault>> {
-    let fault = blood_core.unpacked<blood.drive_core.Fault>(issue.fault.view_of()) ?? return .None
+    let fault = (try blood_core.unpacked<blood.drive_core.Fault>(issue.fault.view_of())).ok() ?? return .None
     if fault.stage is .Check && fault.why is .Rejected { diags } && diags.len() > 1 {
         let groups: Vec<blood.drive_core.Fault> = []
         for d in diags {
@@ -112,7 +112,7 @@ priv fn lsp_issue_groups(issue: blood.query.QueryIssue) -> Option<Vec<blood.driv
         }
         return .Some(groups)
     }
-    .Some(blood.diag.diagnostic_groups(move fault))
+    .Some(blood.diag.analyzer_diagnostic_groups(move fault))
 }
 
 /// Keep only diagnostics justified by the current query result. Even if a

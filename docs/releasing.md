@@ -30,3 +30,13 @@ Run the packager with **both** platforms present. It writes the two archives, pi
 - Build and test the [Zed adapter](../CONTRIBUTING.md#zed). Package the tracked contents of `zed/` with `extension.toml` at the root of the extracted folder.
 - Include the VSIX, Zed source archive, installer, both native archives and `SHA256SUMS` in the GitHub release. Check a fresh installation from the public URLs.
 - The [manual publishing workflow](../.github/workflows/publish.yml) retrieves the released VSIX and verifies it against `SHA256SUMS`. Keep publishing credentials in the store’s authorized secret storage. Pull request checks need no publisher credentials.
+
+## Following upstream
+
+[Follow Blood releases](../.github/workflows/blood.yml) checks the latest stable Anomaly release every four hours. A manual run defaults to a dry run. It skips versions already packaged according to `vscode/package.json`. The source pin in `server/upstream` can advance before a release finishes.
+
+The detector pins the commit and SHA-256 digests. Each runner applies the same three-way update to tracked compiler overrides. A conflict, changed release digest, failed test or concurrent change to main stops publication. Resolve any conflicts in the tracked source and update the compiler pins before retrying. Do not change the packaged version by hand to silence a failed run.
+
+On success, the workflow builds both native archives and regenerates the editor and installer hashes. The publish job checks out the same revision, verifies the source trees and packages, and pushes one commit and tag together. It creates a GitHub release from those assets. The separate editor publishing workflow needs authorization from each store.
+
+The [pinned-project regression](../scripts/test-pinned.py) launches the real server with a toolchain pin and checks completion, references and ownership. For another toolchain version, the project pin still takes precedence. The server reports a handoff to stderr so a client can distinguish stock Blood from the enhanced server.

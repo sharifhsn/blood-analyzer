@@ -8,7 +8,7 @@ async function main() {
   await assert.rejects(install(root,()=>new Response('bad download')),/checksum mismatch/)
   assert.deepEqual(fs.readdirSync(root),[])
   const exe = await install(root,url=>new Response(fs.createReadStream(path.join('release',path.basename(url)))))
-  assert.match(execFileSync(exe,['--version']).toString(),/blood 0.0.19/)
+  assert.ok(execFileSync(exe,['--version']).toString().startsWith('blood '+require('../server/toolchain.json').version+' '))
   assert.equal(await install(root,()=>assert.fail('redownload')),exe)
   console.log('Checksum rejection, extraction, executable and cache verified.')
 }

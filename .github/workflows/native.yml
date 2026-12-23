@@ -19,6 +19,8 @@ jobs:
           persist-credentials: false
       - name: Test contributor workflow
         run: python3 scripts/test-server-workflow.py
+      - name: Test upstream update logic
+        run: python3 scripts/test-update.py
       - name: Run native LSP tests
         run: scripts/server test
       - name: Check the example package
@@ -30,3 +32,5 @@ jobs:
         run: scripts/server dev
       - name: Verify live ownership and contract diagnostics
         run: python3 scripts/ownership.py local/dev/blood
+      - name: Verify a pinned project keeps Analyzer features
+        run: python3 scripts/test-pinned.py local/dev/blood
