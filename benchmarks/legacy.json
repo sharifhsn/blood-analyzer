@@ -1,0 +1,103 @@
+{
+  "sha256": "8d5e1886d055aa2c33614d548e4e1bb6f55209ed0937f930aff4971fc7ca5ecb",
+  "small": {
+    "cold_ms": 8.407,
+    "cold_hit": true,
+    "warm_ms": [
+      0.084,
+      0.067,
+      0.074,
+      0.052,
+      0.048,
+      0.049,
+      0.047,
+      0.048,
+      0.042,
+      0.042,
+      0.042,
+      0.041
+    ],
+    "edit_ms": [
+      0.129,
+      0.148,
+      0.139,
+      0.114,
+      0.106,
+      0.101,
+      0.104,
+      0.086,
+      0.088,
+      0.091,
+      0.082,
+      0.082
+    ],
+    "exact_references": false,
+    "member_completion": false,
+    "partial_hover": true,
+    "reference_locations": [
+      [
+        "main.blood",
+        2
+      ],
+      [
+        "other.blood",
+        2
+      ],
+      [
+        "peer.blood",
+        1
+      ]
+    ],
+    "member_labels": []
+  },
+  "large": {
+    "cold_ms": 30.641,
+    "cold_hit": true,
+    "warm_ms": [
+      3.215,
+      3.007,
+      2.975,
+      2.96,
+      2.951,
+      3.163,
+      2.961,
+      2.933,
+      2.959,
+      3.042,
+      3.163,
+      2.964
+    ],
+    "edit_ms": [
+      3.162,
+      3.055,
+      3.046,
+      3.068,
+      3.35,
+      3.136,
+      3.002,
+      3.004,
+      3.013,
+      3.208,
+      3.071,
+      3.014
+    ],
+    "exact_references": false,
+    "member_completion": false,
+    "partial_hover": true,
+    "reference_locations": [
+      [
+        "main.blood",
+        2
+      ],
+      [
+        "other.blood",
+        2
+      ],
+      [
+        "peer.blood",
+        1
+      ]
+    ],
+    "member_labels": []
+  }
+}

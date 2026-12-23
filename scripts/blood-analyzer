@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+p=$0
+while [ -L "$p" ]; do
+  base=$(dirname "$p")
+  p=$(readlink "$p")
+  case "$p" in /*) ;; *) p=$base/$p ;; esac
+done
+here=$(CDPATH='' cd -- "$(dirname "$p")" && pwd)
+export BLOOD_STD_STORE="$here/std-store"
+case "${1-}" in
+  --version|-V) echo "Blood Analyzer 0.1.0"; exec "$here/blood" --version ;;
+  lsp) shift ;;
+esac
+exec "$here/blood" lsp "$@"

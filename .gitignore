@@ -1,0 +1,9 @@
+/release/
+/local/
+node_modules/
+/vscode/dist/
+*.vsix
+/zed/target/
+/zed/extension.wasm
+/zed/grammars/
+__pycache__/

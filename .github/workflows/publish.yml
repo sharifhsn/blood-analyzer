@@ -1,0 +1,47 @@
+name: Publish editor package
+on:
+  workflow_dispatch:
+    inputs:
+      store:
+        description: Store
+        required: true
+        type: choice
+        options: [marketplace, open-vsx]
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Fetch the released VSIX and verify it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./vscode/package.json").version')
+          file="blood-analyzer-$version.vsix"
+          gh release download "v$version" -p "$file" -p SHA256SUMS
+          awk -v name="$file" '$2 == name' SHA256SUMS | sha256sum --check -
+          echo "VSIX=$file" >> "$GITHUB_ENV"
+          npm ci --prefix vscode --ignore-scripts
+      - name: VS Code Marketplace
+        if: inputs.store == 'marketplace'
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          test -n "$VSCE_PAT"
+          vscode/node_modules/.bin/vsce publish --packagePath "$VSIX"
+      - name: Open VSX
+        if: inputs.store == 'open-vsx'
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          test -n "$OVSX_PAT"
+          vscode/node_modules/.bin/ovsx publish "$VSIX"

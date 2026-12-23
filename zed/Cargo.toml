@@ -1,0 +1,90 @@
+[package]
+name = "blood_analyzer"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+zed_extension_api = "=0.7.0"
+
+[lints]
+workspace = true
+
+[workspace]
+resolver = "3"
+[workspace.lints.rust]
+ambiguous_negative_literals = "warn"
+missing_debug_implementations = "warn"
+redundant_imports = "warn"
+redundant_lifetimes = "warn"
+unused_lifetimes = "warn"
+# Additions
+unreachable_pub = "warn"           # libraries: `pub` that no other crate can reach reads as API
+unused_qualifications = "warn"
+unsafe_op_in_unsafe_fn = "deny"    # each unsafe op sits in its own commented block
+
+[workspace.lints.clippy]
+# Groups. The gate runs with CARGO_BUILD_WARNINGS=deny, so every warning fails it.
+# Lints stay at `warn` so one failing crate doesn't hide the diagnostics of the
+# crates that depend on it; only correctness is `deny`.
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+# Pedantic lints for the shapes agent-written Rust falls into.
+needless_pass_by_value = "warn"       # take &T unless the function keeps T
+large_types_passed_by_value = "warn"
+ref_option = "warn"                   # Option<&T>, not &Option<T>
+unnecessary_wraps = "warn"            # a Result/Option that is always Ok/Some
+unnecessary_box_returns = "warn"
+unused_self = "warn"                  # an associated fn pretending to be a method
+fn_params_excessive_bools = "warn"    # 4+ bool params: use an enum
+implicit_clone = "warn"
+manual_let_else = "warn"
+match_wildcard_for_single_variants = "warn"
+wildcard_imports = "warn"
+enum_glob_use = "warn"
+cast_lossless = "warn"                # `u64::from(x)`, not `x as u64`
+checked_conversions = "warn"
+used_underscore_binding = "warn"
+linkedlist = "warn"
+mut_mut = "warn"
+
+# Pedantic lints that cost more noise than they return.
+must_use_candidate = "allow"
+similar_names = "allow"
+trivially_copy_pass_by_ref = "allow"      # target-dependent size limit, little gain
+missing_errors_doc = "allow"              # set "warn" in a published library
+missing_panics_doc = "allow"              # set "warn" in a published library
+
+# Restriction lints.
+allow_attributes = "warn"                 # overrides are #[expect], which goes stale loudly
+allow_attributes_without_reason = "warn"  # every override says why
+undocumented_unsafe_blocks = "warn"       # `// SAFETY:` on every unsafe block
+multiple_unsafe_ops_per_block = "warn"
+unnecessary_safety_comment = "warn"
+unnecessary_safety_doc = "warn"
+map_err_ignore = "warn"                   # `.map_err(|_| ..)` drops the cause; `|_e|` evades it, don't
+unused_result_ok = "warn"                 # `.ok();` discards an error silently
+mem_forget = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+clone_on_ref_ptr = "warn"                 # `Arc::clone(&x)` shows the cheap clone
+assertions_on_result_states = "warn"
+empty_structs_with_brackets = "warn"
+empty_enum_variants_with_brackets = "warn"
+redundant_type_annotations = "warn"
+renamed_function_params = "warn"
+deref_by_slicing = "warn"
+str_to_string = "warn"
+
+# Never set `debug`, `linker` or link args in profiles here: see aster-builds.md.

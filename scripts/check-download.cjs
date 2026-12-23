@@ -1,0 +1,15 @@
+const {install} = require('../vscode/install.cjs')
+const fs = require('node:fs')
+const path = require('node:path')
+const assert = require('node:assert/strict')
+const {execFileSync} = require('node:child_process')
+const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'analyzer-'))
+async function main() {
+  await assert.rejects(install(root,()=>new Response('bad download')),/checksum mismatch/)
+  assert.deepEqual(fs.readdirSync(root),[])
+  const exe = await install(root,url=>new Response(fs.createReadStream(path.join('release',path.basename(url)))))
+  assert.match(execFileSync(exe,['--version']).toString(),/blood 0.0.19/)
+  assert.equal(await install(root,()=>assert.fail('redownload')),exe)
+  console.log('Checksum rejection, extraction, executable and cache verified.')
+}
+main().finally(()=>fs.rmSync(root,{recursive:true,force:true}))

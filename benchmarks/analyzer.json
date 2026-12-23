@@ -1,0 +1,101 @@
+{
+  "sha256": "50f06be25a7cd15670a3a7c0494cc8699059b87800f0ca492288a3b64ac81a15",
+  "small": {
+    "cold_ms": 191.547,
+    "cold_hit": true,
+    "warm_ms": [
+      0.063,
+      0.061,
+      0.062,
+      0.064,
+      0.05,
+      0.051,
+      0.053,
+      0.064,
+      0.053,
+      0.07,
+      0.05,
+      0.053
+    ],
+    "edit_ms": [
+      80.677,
+      77.259,
+      76.949,
+      77.454,
+      78.624,
+      78.35,
+      77.665,
+      78.418,
+      82.387,
+      80.525,
+      77.8,
+      78.342
+    ],
+    "exact_references": true,
+    "member_completion": true,
+    "partial_hover": true,
+    "reference_locations": [
+      [
+        "main.blood",
+        2
+      ],
+      [
+        "peer.blood",
+        1
+      ]
+    ],
+    "member_labels": [
+      "size",
+      "width"
+    ]
+  },
+  "large": {
+    "cold_ms": 305.972,
+    "cold_hit": true,
+    "warm_ms": [
+      0.061,
+      0.073,
+      0.06,
+      0.064,
+      0.069,
+      0.063,
+      0.06,
+      0.066,
+      0.06,
+      0.066,
+      0.07,
+      0.065
+    ],
+    "edit_ms": [
+      219.589,
+      218.267,
+      210.214,
+      226.358,
+      218.314,
+      225.493,
+      229.204,
+      224.533,
+      219.432,
+      223.997,
+      223.957,
+      225.692
+    ],
+    "exact_references": true,
+    "member_completion": true,
+    "partial_hover": true,
+    "reference_locations": [
+      [
+        "main.blood",
+        2
+      ],
+      [
+        "peer.blood",
+        1
+      ]
+    ],
+    "member_labels": [
+      "size",
+      "width"
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+id = "blood-analyzer"
+name = "Blood Analyzer"
+description = "Compiler-backed completion, navigation, ownership and diagnostics for Blood"
+version = "0.1.0"
+schema_version = 1
+authors = ["sharifhsn"]
+repository = "https://github.com/sharifhsn/blood-analyzer"
+
+[lib]
+kind = "Rust"
+
+[grammars.blood]
+repository = "https://github.com/anomalyco/tree-sitter-blood"
+rev = "53868306130cb4039580b2d12bf9d57684f93ab8"
+
+[language_servers.blood-analyzer]
+name = "Blood Analyzer"
+languages = ["Blood"]
+language_ids = { Blood = "blood" }
+
+[[capabilities]]
+kind = "download_file"
+host = "github.com"
+path = ["sharifhsn", "blood-analyzer", "releases", "download", "**"]

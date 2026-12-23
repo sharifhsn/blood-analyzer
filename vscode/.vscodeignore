@@ -1,0 +1,9 @@
+node_modules/**
+*.cjs
+package-lock.json
+*.vsix
+.vscodeignore
+.gitignore
+*.json.in
+assets/icon.svg
+!dist/extension.cjs

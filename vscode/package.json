@@ -1,0 +1,122 @@
+{
+  "name": "blood-analyzer",
+  "displayName": "Blood Analyzer",
+  "description": "Native Blood completion, ownership information, rename, inlay hints, compiler diagnostics and quick fixes.",
+  "version": "0.1.0",
+  "publisher": "sharifhsn",
+  "author": "Sharif (sharifhsn)",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sharifhsn/blood-analyzer.git",
+    "directory": "vscode"
+  },
+  "homepage": "https://github.com/sharifhsn/blood-analyzer",
+  "bugs": {
+    "url": "https://github.com/sharifhsn/blood-analyzer/issues"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
+  "keywords": [
+    "blood",
+    "blood-lang",
+    "blood lsp",
+    "blood-analyzer",
+    "blood language"
+  ],
+  "main": "./dist/extension.cjs",
+  "activationEvents": [
+    "onLanguage:blood"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "blood",
+        "aliases": [
+          "Blood"
+        ],
+        "extensions": [
+          ".blood"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "blood",
+        "scopeName": "source.blood",
+        "path": "./blood.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "Blood Analyzer",
+      "properties": {
+        "bloodAnalyzer.serverPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Absolute path to a Blood compiler with LSP support. Leave empty to download the matching Blood Analyzer release."
+        },
+        "bloodAnalyzer.functionHints": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": false,
+          "description": "Show possible mutations, returned borrows, effects and preconditions beside function declarations. Limit 48 declarations per request."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "bloodAnalyzer.restart",
+        "title": "Restart Server",
+        "category": "Blood Analyzer"
+      },
+      {
+        "command": "bloodAnalyzer.status",
+        "title": "Show Server Status",
+        "category": "Blood Analyzer"
+      },
+      {
+        "command": "bloodAnalyzer.inspect",
+        "title": "Inspect Function",
+        "category": "Blood Analyzer"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "bloodAnalyzer.inspect",
+          "when": "editorLangId == blood",
+          "group": "navigation@6"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "esbuild extension.cjs --bundle --platform=node --target=node20 --external:vscode --minify --outfile=dist/extension.cjs",
+    "package": "npm run build && vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "ovsx": "1.5.0",
+    "vscode-languageclient": "12.0.0"
+  }
+}
