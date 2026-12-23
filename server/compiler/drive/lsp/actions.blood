@@ -1,0 +1,93 @@
+/// Quick fixes use the server's versioned diagnostic batch, never replacement
+/// text supplied by clients. All edits are returned for the client to apply.
+namespace blood.drive;
+
+priv fn lsp_one_fix(
+    doc: blood.lsp.OpenDoc, diag: blood.lsp.Diagnostic, title: str,
+    span: blood.lsp.ByteSpan, replacement: str, enc: blood.lsp.PositionEncoding,
+) -> blood.lsp.CodeAction {
+    let changes = Map.new<str, Vec<blood.lsp.TextEdit>>()
+    let edit = blood.lsp.TextEdit { range: span.to_range(doc.index, doc.text, enc), new_text: replacement.clone() }
+    changes.insert(doc.uri.clone(), [edit])
+    blood.lsp.CodeAction { title: title.clone(), diagnostics: [diag.clone()], edit: blood.lsp.WorkspaceEdit { changes } }
+}
+
+priv fn lsp_quick_fix(
+    be: LspBackend, doc: blood.lsp.OpenDoc, diag: blood.lsp.Diagnostic,
+) -> Option<blood.lsp.CodeAction> {
+    let code = diag.code ?? return .None
+    let span = blood.lsp.range_to_span(doc.index, doc.text, diag.range, be.encoding)
+    let text = doc.text[span.lo..span.hi]
+    if code == "old_syntax" && text == "mut" && diag.message.contains("let mut") {
+        let end = span.hi
+        while end < doc.text.len() && lsp_is_hspace(doc.text.byte(end)) { end += 1 }
+        return .Some(lsp_one_fix(doc, diag, "Remove mut from let", blood.lsp.ByteSpan.new(span.lo, end), "", be.encoding))
+    }
+    if !be.current_index { return .None }
+    if code == "unused_local" {
+        let hit = lsp_occurrence_at(be, doc, span.lo) ?? return .None
+        if !hit.declaration || hit.symbol.local is .None || hit.span != span || !lsp_plain_name(text) { return .None }
+        for occ in be.defs[hit.symbol.row].uses {
+            if occ.symbol == hit.symbol && !occ.declaration { return .None }
+        }
+        let replacement = "_$text"
+        if doc.text.contains(replacement) { return .None }
+        return .Some(lsp_one_fix(doc, diag, "Rename to $replacement", span, replacement, be.encoding))
+    }
+    if code == "unmarked_copy" {
+        let hit = lsp_occurrence_at(be, doc, span.lo) ?? return .None
+        let d = be.defs[hit.symbol.row]
+        if !hit.declaration || !d.has_span || d.span.hi > doc.text.len() { return .None }
+        let base = qv2_line_start(doc.text, d.span.lo)
+        if !lint_only_indent(doc.text, base, d.span.lo) { return .None }
+        let item = doc.text[base..d.span.hi].clone()
+        let .Changed { edit } = blood.rewrite.derive_copy_in_text(item) else { return .None }
+        let target = blood.lsp.ByteSpan.new(base + edit.lo, base + edit.hi)
+        return .Some(lsp_one_fix(doc, diag, "Derive Copy", target, lint_fix_eol(edit.after, ws_line_ending(doc.text)), be.encoding))
+    }
+    if code == "redundant_self_copy" || (code == "needless_clone" && diag.severity == .Some(blood.lsp.DIAG_WARNING)) {
+        for suffix in [".clone()", ".copy()"] {
+            if text.ends_with(suffix) && text.len() > suffix.len() {
+                let target = blood.lsp.ByteSpan.new(span.hi - suffix.len(), span.hi)
+                return .Some(lsp_one_fix(doc, diag, "Remove redundant copy", target, "", be.encoding))
+            }
+        }
+    }
+    .None
+}
+
+priv fn lsp_actions(be: LspBackend, doc: blood.lsp.OpenDoc, range: blood.lsp.Range) -> Vec<blood.lsp.CodeAction> {
+    let items = be.diagnostics.get_view_str(doc.uri) ?? return []
+    let out: Vec<blood.lsp.CodeAction> = []
+    for diag in items.view_of() {
+        if blood.lsp.compare_positions(diag.range.start, range.end) is .Greater ||
+            blood.lsp.compare_positions(diag.range.end, range.start) is .Less { continue }
+        if lsp_quick_fix(be, doc, diag) is .Some(action) { out.push(action) }
+    }
+    out
+}
+
+priv fn lsp_editor_query(
+    mut be: LspBackend, uri: str, version: i64, move query: blood.lsp.EditorQuery,
+) -> blood.lsp.EditorResult needs { std.os.Libc, std.sys.Fs, std.sys.Process } {
+    let doc = be.open_docs.get_cloned_str(uri) ?? return .Empty
+    if version != doc.version { return .Empty }
+    let enc = be.encoding
+    match move query {
+        .Signature { position } => {
+            let off = doc.index.position_to_offset(doc.text, position, enc)
+            .Signature(lsp_signature_help(mut be, doc, off))
+        }
+        .Highlights { position } => .Highlights(lsp_highlights(be, doc, doc.index.position_to_offset(doc.text, position, enc)))
+        .PrepareRename { position } => {
+            let hit = lsp_renameable(be, doc, doc.index.position_to_offset(doc.text, position, enc))
+            let target: Option<blood.lsp.Range> = if hit is .Some(occ) {
+                .Some(occ.span.to_range(doc.index, doc.text, enc))
+            } else { .None }
+            .Prepared(target)
+        }
+        .Rename { position, new_name } => lsp_rename(be, doc, doc.index.position_to_offset(doc.text, position, enc), new_name)
+        .Tokens { range } => .Tokens(lsp_semantic_tokens(be, doc, range))
+        .Actions { range } => .Actions(lsp_actions(be, doc, range))
+    }
+}

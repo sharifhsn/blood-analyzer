@@ -1,0 +1,295 @@
+/// Editing only. The strict parser remains the authority for every surviving
+/// declaration. A gap occupies its original bytes, including CR/LF, so the
+/// normal ingest and source maps can be used without translating offsets.
+namespace blood;
+
+pub struct RecoveredSource {
+    pub text: str
+    pub gaps: Vec<TextSpan>
+    pub diags: Vec<Diag>
+    /// Qualified names whose declaration head was lost, for suppressing
+    /// dependent lookup failures without hiding unrelated missing names.
+    pub omitted: Vec<str>
+}
+
+priv fn recovery_blank(mut out: str, src: str, lo: u64, hi: u64) {
+    for i in lo..hi {
+        let b = src.byte(i)
+        if b == '\r' || b == '\n' { out.push_byte(b) } else { out.push(" ") }
+    }
+}
+
+/// Synchronize only at declaration introducers, never at text inside a
+/// comment or literal. An unclosed block may end at a new file-level
+/// declaration. Nested methods and function types are not such boundaries.
+priv fn recovery_head(ts: Vec<LexToken>, i: u64) -> bool {
+    if i + 1 >= ts.len() { return false }
+    match ts[i].kind {
+        .Keyword { k: .Namespace | .Struct | .Enum | .Const | .Test } => true
+        .Keyword { k: .Fn } => !(ts[i + 1].kind is .Punct { p: .LParen })
+        .Keyword { k: .Priv } | .Context { k: .Pub | .Linear | .Shareable | .Extern } =>
+            ts[i + 1].kind is .Keyword { k: .Fn | .Struct | .Enum | .Const | .Test } ||
+            ts[i + 1].kind is .Context { k: .Trait | .Impl | .Service | .Layer | .Bundle | .Type | .Prop | .Linear | .Extern | .Shareable }
+        .Context { k: .Trait | .Impl | .Service | .Layer | .Bundle | .Type | .Prop } => true
+        .Punct { p: .At } => true
+        _ => false
+    }
+}
+
+priv fn recovery_indent(src: str, at: u32) -> u64 {
+    let i = at.to_u64()
+    while i > 0 && (src.byte(i - 1) == ' ' || src.byte(i - 1) == '\t') { i -= 1 }
+    at.to_u64() - i
+}
+
+priv fn recovery_end(src: str, ts: Vec<LexToken>, start: u64, head: u64) -> u64 {
+    let depth = 0u64
+    let indent = recovery_indent(src, ts[start].span.lo)
+    let i = start
+    while i + 1 < ts.len() {
+        let t = ts[i]
+        if i > head && t.newline && recovery_head(ts, i) && (depth == 0 || recovery_indent(src, t.span.lo) <= indent) { break }
+        if t.kind is .Punct { p: .LBrace } { depth += 1 }
+        if t.kind is .Punct { p: .RBrace } && depth > 0 {
+            depth -= 1
+            if depth == 0 && i >= head && recovery_head(ts, i + 1) { return i + 1 }
+        }
+        i += 1
+    }
+    i
+}
+
+/// An unavailable initializer is unknown, never a fabricated constant. Use
+/// Blood's ordinary typed holes to keep the binder in scope. Hole names are
+/// unique within a body, and the checker always refuses a body with a hole.
+priv fn recovery_initializer(ts: Vec<LexToken>, first: u64, last: u64, src: str, at: u64, base: u64) -> Option<(TextSpan, str)> {
+    if first + 2 >= last || !(ts[first].kind is .Keyword { k: .Let }) || !(ts[first + 1].kind is .Word) { return .None }
+    let eq = first + 2
+    while eq < last && !(ts[eq].kind is .Punct { p: .Assign }) { eq += 1 }
+    if eq == last || ts[eq].span.lo.to_u64() > at { return .None }
+    let lo = ts[eq - 1].span.hi.to_u64()
+    let hi = if ts[last - 1].kind is .Punct { p: .Semi } { ts[last - 1].span.lo.to_u64() } else { ts[last - 1].span.hi.to_u64() }
+    if hi < lo + 3 || hi - base > src.len() { return .None }
+    for i in lo..lo + 3 {
+        if src.byte(i - base) == '\r' || src.byte(i - base) == '\n' { return .None }
+    }
+    for i in 0..26 {
+        let marker = "$$"
+        marker.push_byte((97u64 + i).to_u8())
+        if !src.contains(marker) { return .Some((TextSpan { lo: lo.to_u32(), hi: hi.to_u32() }, marker)) }
+    }
+    .None
+}
+
+/// A balanced function may contain several unrelated bad statements. Work
+/// forward from the first error, resynchronizing at a statement boundary.
+/// Only accept a replacement if the entire declaration parses normally.
+priv fn recovery_statements(
+    src: str, ts: Vec<LexToken>, open: u64, close: u64, lo: u64, hi: u64,
+    fault: u64, mut errors: Vec<Diag>, mut gaps: Vec<TextSpan>,
+) -> Option<str> {
+    if close <= open + 1 || fault < ts[open].span.hi.to_u64() { return .None }
+    let at = fault
+    let prev = ts[close - 1]
+    if at == ts[close].span.lo.to_u64() && prev.kind is .Punct {
+        // A trailing incomplete operation can leave a complete receiver.
+        let prefix = src[lo..prev.span.lo.to_u64()].clone()
+        recovery_blank(mut prefix, src, prev.span.lo.to_u64(), prev.span.hi.to_u64())
+        prefix.push(src[prev.span.hi.to_u64()..hi])
+        if (try parse(prefix)) is .Ok(_) { return .Some(prefix) }
+    }
+    let fragment = src[lo..hi].clone()
+    let skipped: Vec<TextSpan> = []
+    // Bound work on adversarial input. Each retry parses one item, never
+    // the workspace, and must move beyond the last skipped statement.
+    for _ in 0..8 {
+        let first = open + 1
+        let last = close
+        let depth = 0u64
+        for i in open + 1..close {
+            let t = ts[i]
+            if depth == 0 && i > first && t.newline {
+                if t.span.lo.to_u64() > at { last = i; break }
+                first = i
+            }
+            if depth == 0 && t.kind is .Punct { p: .Semi } {
+                if t.span.lo.to_u64() >= at { last = i + 1; break }
+                first = i + 1
+            }
+            if t.kind is .Punct { p: .LBrace | .LParen | .LBracket } { depth += 1 }
+            if depth > 0 && t.kind is .Punct { p: .RBrace | .RParen | .RBracket } { depth -= 1 }
+        }
+        if first >= last || last >= close || ts[first].span.lo.to_u64() > at { return .None }
+        let span = TextSpan { lo: ts[first].span.lo, hi: ts[last - 1].span.hi }
+        let insert = ""
+        if recovery_initializer(ts, first, last, fragment, at, lo) is .Some((part, marker)) {
+            span = part
+            insert.push("=")
+            insert.push(marker)
+        }
+        let left = span.lo.to_u64()
+        let right = span.hi.to_u64()
+        if !skipped.is_empty() && left < skipped[skipped.len() - 1].hi.to_u64() { return .None }
+        let next = fragment[0..left - lo].clone()
+        next.push(insert)
+        recovery_blank(mut next, src, left + insert.len(), right)
+        next.push(fragment[right - lo..fragment.len()])
+        fragment = move next
+        skipped.push(span)
+        match (try parse(fragment)) {
+            .Ok(_) => { gaps.append_move(move skipped); return .Some(fragment) }
+            .Err(Rejected { diags }) => {
+                if diags.is_empty() { return .None }
+                let d = diags[0]
+                let .Text { lo: a, hi: b } = d.site else { return .None }
+                at = a.to_u64() + lo
+                if at < right || at >= ts[close].span.lo.to_u64() { return .None }
+                errors.push(Diag { code: d.code, site: .Text { lo: at.to_u32(), hi: b + lo.to_u32() }, args: d.args.clone() })
+            }
+        }
+    }
+    .None
+}
+
+/// Retain the exact written signature only if the ordinary parser accepts
+/// it with an empty body. Never infer a declaration from a broken header.
+priv fn recovery_item(src: str, ts: Vec<LexToken>, first: u64, head: u64, end: u64, lo: u64, hi: u64,
+    fault: u64, mut errors: Vec<Diag>, mut gaps: Vec<TextSpan>) -> str {
+    let out = ""
+    if head < end && ts[head].kind is .Keyword { k: .Fn | .Test } {
+        let depth = 0u64
+        let open = head
+        for i in head..end {
+            if ts[i].kind is .Punct { p: .LBrace } {
+                if depth == 0 { open = i }
+                depth += 1
+            } else if ts[i].kind is .Punct { p: .RBrace } && depth > 0 { depth -= 1 }
+        }
+        if open > head && end > first + 1 {
+            if depth == 0 && ts[end - 1].kind is .Punct { p: .RBrace } {
+                if recovery_statements(src, ts, open, end - 1, lo, hi, fault, mut errors, mut gaps) is .Some(text) { return text }
+            }
+            let left = ts[open].span.hi.to_u64()
+            let right = ts[end - 1].span.hi.to_u64()
+            if left < right && right <= hi {
+                out.push(src[lo..left])
+                recovery_blank(mut out, src, left, right - 1)
+                out.push("}")
+                out.push(src[right..hi])
+                if (try parse(out)) is .Ok(_) { return out }
+                out = ""
+            }
+        }
+    }
+    recovery_blank(mut out, src, lo, hi)
+    out
+}
+
+/// Walk the actual item grammar. Each failed item consumes at least one token
+/// and resets parser state before the next one. No failed arena is returned.
+/// A binding refusal names an already parsed declaration by its file span.
+pub fn recover_source(original: str, refused: Vec<TextSpan>) -> RecoveredSource {
+    let docs: Vec<SurfaceDoc> = []
+    let tokens: Vec<LexToken> = []
+    let errors: Vec<Diag> = []
+    let src = original.clone()
+    let limit = src.len()
+    let lexical: Vec<TextSpan> = []
+    loop {
+        docs.clear()
+        let refused_lex = try {
+            lex_for_parse_docs_into(src, false, mut docs, mut tokens)?
+            false
+        } catch {
+            Rejected { diags } => { errors.append_move(move diags); true }
+        }
+        if !refused_lex { break }
+        // Skip an illegal scalar only at a trusted token boundary. Never
+        // reinterpret the inside of a broken string or comment as a file.
+        let prev = if tokens.is_empty() { 0u64 } else { tokens[tokens.len() - 1].span.hi.to_u64() }
+        let bytes: [u8] = src
+        let (bad, _) = lex_skip(bytes, prev)
+        if lexical.len() < 8 && bad < limit && !errors.is_empty() && errors[errors.len() - 1].code is .Syntax &&
+            parse_offset(errors[errors.len() - 1]).to_u64() == bad && src.byte(bad) != '"' && src.byte(bad) != 39u8 {
+            let end = bad + 1
+            while end < limit && !src.is_char_boundary(end) { end += 1 }
+            let repaired = src[0..bad].clone()
+            recovery_blank(mut repaired, src, bad, end)
+            repaired.push(src[end..limit])
+            let span = TextSpan { lo: bad.to_u32(), hi: end.to_u32() }
+            errors[errors.len() - 1].site = .Text { lo: span.lo, hi: span.hi }
+            lexical.push(span)
+            src = move repaired
+            continue
+        }
+        limit = prev
+        let edge = limit.to_u32()
+        tokens.push(LexToken { kind: .End, text: "", newline: true, span: TextSpan { lo: edge, hi: edge } })
+        break
+    }
+    let c = ParseCursor { tokens: move tokens, pos: 0 }
+    let tree = new_surface()
+    let out = ""
+    let gaps: Vec<TextSpan> = lexical.clone()
+    let copied = 0u64
+    let doc_at = 0u64
+    let ns = ""
+    let omitted: Vec<str> = []
+    while c.pos < c.tokens.len() && !(peek_kind(c) is .End) {
+        let start = c.pos
+        let head = start
+        let lo = peek_lo(c)
+        while doc_at < docs.len() && docs[doc_at].target < lo { doc_at += 1 }
+        let begin = if doc_at < docs.len() && docs[doc_at].target == lo { docs[doc_at].span.lo } else { lo }
+        let parsed = try {
+            if eat_kw(mut c, .Namespace) {
+                ns = parse_namespace_line(mut c)?
+            } else {
+                let _ = parse_attrs(mut c, mut tree)?
+                let _ = parse_vis(mut c)?
+                let _ = parse_decl_ownership(mut c)?
+                head = c.pos
+                parse_item(mut c, mut tree)?
+            }
+            true
+        } catch {
+            Rejected { diags } => {
+                let problem = parse_eof_unclosed(c, diags)
+                if limit == src.len() || c.pos + 1 < c.tokens.len() { errors.append_move(move problem.diags) }
+                false
+            }
+        }
+        let end = if parsed { c.pos } else { recovery_end(src, c.tokens, start, head) }
+        if end <= start || end >= c.tokens.len() { break }
+        let hi = c.tokens[end - 1].span.hi
+        let lex_error = for span in lexical { if lo <= span.lo && span.lo < hi { break true } } else { false }
+        let fault = if parsed {
+            let bad: Option<u32> = .None
+            for span in refused { if lo <= span.lo && span.lo < hi { bad = .Some(span.lo); break } }
+            if lex_error { bad = .Some(lo) }
+            bad ?? continue
+        } else if !errors.is_empty() { parse_offset(errors[errors.len() - 1]) } else { lo }
+        let gap = TextSpan { lo: begin, hi }
+        out.push(src[copied..begin.to_u64()])
+        let old = gaps.len()
+        let item = recovery_item(src, c.tokens, start, head, end, begin.to_u64(), hi.to_u64(), fault.to_u64(), mut errors, mut gaps)
+        if head + 1 < end && c.tokens[head].kind is .Keyword { k: .Fn | .Struct | .Enum | .Const } &&
+            c.tokens[head + 1].kind is .Word && item.trim() == "" {
+            let name = c.tokens[head + 1].span
+            let label = src[name.lo.to_u64()..name.hi.to_u64()].clone()
+            omitted.push(declared_join(ns, label))
+        }
+        out.push(item)
+        copied = hi.to_u64()
+        if old == gaps.len() { gaps.push(gap) }
+        c = ParseCursor { tokens: move c.tokens, pos: end }
+        tree = new_surface()
+    }
+    out.push(src[copied..limit])
+    if limit < src.len() {
+        gaps.push(TextSpan { lo: limit.to_u32(), hi: src.len().to_u32() })
+        recovery_blank(mut out, src, limit, src.len())
+    }
+    let diags = if errors.is_empty() { errors } else { parse_widen_sites(src, errors).diags }
+    RecoveredSource { text: out, gaps, diags, omitted }
+}

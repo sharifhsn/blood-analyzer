@@ -1,0 +1,110 @@
+/// Resolve both the selected token and the declaration through the same
+/// scoped slot used for references. No spelling search or stale offset map.
+namespace blood.drive;
+
+/// Match each lowered control expression to its written patterns. The
+/// expression span is item-relative, the parser includes the source prefix.
+priv fn lsp_control_patterns(tree: blood.Surface, skip: u64) -> Map<(u64, u64), Vec<blood.TextSpan>> {
+    let result = Map.new<(u64, u64), Vec<blood.TextSpan>>()
+    for expr in tree.exprs {
+        if expr.span.lo.to_u64() < skip { continue }
+        let key = (expr.span.lo.to_u64() - skip, expr.span.hi.to_u64() - skip)
+        match expr.kind {
+            .Is { pat, .. } => result.insert(key, [tree.pats[pat.index()].span])
+            .Match { arms, .. } | .Try { arms, .. } => result.insert(key, [tree.pats[a.pat.index()].span for a in arms])
+            _ => ()
+        }
+    }
+    result
+}
+
+/// Only accept unique tokens inside the binder. Ambiguous alternatives
+/// must not become an editable declaration for just one spelling.
+priv fn lsp_pattern_decls(
+    d: K2Def, table: blood.PresLocalTable, pat: std.meta.Pat, source: K2PatSource,
+    tokens: Vec<blood.LexToken>, lo: u64, hi: u64, base: u64, row: u64,
+    mut out: Vec<LspOccurrence>,
+) {
+    let first = lsp_token_at(tokens, lo)
+    if first >= tokens.len() { return }
+    let begin = first
+    if source is .ForBinder || source is .Destructure {
+        let keyword = if source is .ForBinder { "for" } else { "let" }
+        if tokens[first].text != keyword { return }
+        begin += 1
+    }
+    let end = begin
+    while end < tokens.len() && tokens[end].span.lo.to_u64() < hi {
+        if begin != first && (tokens[end].text == "in" || tokens[end].text == "=" || tokens[end].text == ":") { break }
+        if (begin != first && tokens[end].text == "{") || tokens[end].text == "|" { return }
+        end += 1
+    }
+    let bindings: Vec<(str, K2LocalBind)> = []
+    k2_pat_binders(d.def.pats, pat, source, mut bindings, 0)
+    for pair in bindings {
+        let .Pat { bind_pat, .. } = pair.1 else { continue }
+        let slot = table.pat_at(bind_pat.to_u64()) ?? continue
+        if slot.to_u64() >= d.sidecar.locals.len() { continue }
+        let label = d.sidecar.locals[slot.to_u64()]
+        if label == "" || label == "_" { continue }
+        let found: Option<blood.TextSpan> = .None
+        for i in begin..end {
+            if tokens[i].text != label { continue }
+            if i + 1 < end && tokens[i + 1].text == ":" { continue }
+            if found is .Some(_) { found = .None; break }
+            found = .Some(tokens[i].span)
+        }
+        if found is .Some(t) {
+            let span = blood.lsp.ByteSpan.new(base + t.lo.to_u64(), base + t.hi.to_u64())
+            out.push(LspOccurrence { symbol: LspSymbol { row, local: .Some(slot) }, span, declaration: true })
+        }
+    }
+}
+
+priv fn lsp_local_at(
+    be: LspBackend, doc: blood.lsp.OpenDoc, off: u64,
+) -> Option<(LspOccurrence, LspOccurrence)> {
+    let hit = lsp_occurrence_at(be, doc, off) ?? return .None
+    if hit.symbol.local is .None { return .None }
+    for occ in be.defs[hit.symbol.row].uses {
+        if occ.declaration && occ.symbol == hit.symbol {
+            return .Some((hit, occ))
+        }
+    }
+    .None
+}
+
+/// Use the same read/write classification as document highlights. Count
+/// each source occurrence once, without counting the declaration as a use.
+priv fn lsp_local_hover(
+    be: LspBackend, doc: blood.lsp.OpenDoc, hit: LspOccurrence, decl: LspOccurrence,
+) -> Option<blood.lsp.Hover> {
+    let slot = hit.symbol.local ?? return .None
+    let name = doc.text[decl.span.lo..decl.span.hi].clone()
+    let sig = if decl.expr is .Some(_) { "let $name" } else { name.clone() }
+    let kind = if decl.parameter { "Parameter" } else { "Local" }
+    if be.local_types.get_view((hit.symbol.row, slot)) is .Some(info) {
+        if decl.parameter {
+            if info.binder is .Mut { sig = "mut $name" }
+            else if info.binder is .Move { sig = "move $name" }
+        } else if info.inferred {
+            kind = "Inferred"
+        }
+        sig.push(": ")
+        sig.push(info.label)
+    }
+    let line = doc.index.offset_to_position(doc.text, decl.span.lo, be.encoding).line.to_u64() + 1
+    let reads = 0u64
+    let writes = 0u64
+    let seen = Set.new<u64>()
+    for occ in be.defs[hit.symbol.row].uses {
+        if occ.symbol != hit.symbol || occ.declaration || !seen.insert(occ.span.lo) { continue }
+        if occ.write { writes += 1 } else { reads += 1 }
+    }
+    let note = "$kind · Line $line"
+    if reads == 1 { note.push(" · 1 read") }
+    else { note.push(" · $reads reads") }
+    if writes == 1 { note.push(" · 1 write") }
+    else if writes > 1 { note.push(" · $writes writes") }
+    blood.lsp.build_hover(sig, "", note, .Some(hit.span), doc.index, doc.text, be.encoding)
+}

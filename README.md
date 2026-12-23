@@ -2,7 +2,7 @@
 
 A native language server for [Blood](https://github.com/anomalyco/blood), maintained by [Sharif](https://github.com/sharifhsn). This independent distribution extends Anomaly’s compiler in Blood itself. Editor features use the compiler’s symbol identities, inferred types, diagnostics and ownership analysis.
 
-[Download v0.1.0](https://github.com/sharifhsn/blood-analyzer/releases/tag/v0.1.0) · [Compiler source](https://github.com/sharifhsn/blood/tree/460e551fb4ce97c3ffa1bd0137df09f127a8196c/compiler/drive/lsp) · [Benchmarks](benchmarks/) · [Report a problem](https://github.com/sharifhsn/blood-analyzer/issues)
+[Download v0.1.0](https://github.com/sharifhsn/blood-analyzer/releases/tag/v0.1.0) · [Native LSP source](server/compiler/drive/lsp) · [Contribute](CONTRIBUTING.md) · [Benchmarks](benchmarks/) · [Report a problem](https://github.com/sharifhsn/blood-analyzer/issues)
 
 ## See what a function can change
 
@@ -25,7 +25,9 @@ Hover `mark`. The server reports **May read** `inbox.reads` and **May change** `
 
 ## VS Code
 
-Download the [VSIX](https://github.com/sharifhsn/blood-analyzer/releases/download/v0.1.0/blood-analyzer-0.1.0.vsix). Run **Extensions: Install from VSIX…** and open a trusted Blood package folder. Disable competing Blood language servers first. Opening a `.blood` file downloads and checks the matching server on Apple Silicon or Linux x86-64. Enable `bloodAnalyzer.functionHints` for compact inline summaries. [Settings and offline use](vscode/README.md).
+Install [Blood Analyzer from the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=sharifhsn.blood-analyzer) or run `code --install-extension sharifhsn.blood-analyzer`.
+
+For manual installation, download the [VSIX](https://github.com/sharifhsn/blood-analyzer/releases/download/v0.1.0/blood-analyzer-0.1.0.vsix). Run **Extensions: Install from VSIX…** and open a trusted Blood package folder. Disable competing Blood language servers first. Opening a `.blood` file downloads and checks the matching server on Apple Silicon or Linux x86-64. Enable `bloodAnalyzer.functionHints` for compact inline summaries. [Settings and offline use](vscode/README.md).
 
 ## Zed
 
@@ -47,15 +49,21 @@ Set your editor’s LSP command to `blood-analyzer` with no arguments. The insta
 
 Ownership information comes from the compiler’s checked summaries for open functions. It describes possible access, including paths into collections. Deeper or unavailable layouts can appear as `#0` or `[*]`. Reports are capped at twelve paths per category. An absent report means there is no summary to display. This release surfaces existing compiler checks and declared contracts. It adds no new proof rules. Some features need a valid surrounding declaration and a project root.
 
-## Source and tests
+## Contribute
 
-[Full compiler tree](https://github.com/sharifhsn/blood/tree/460e551fb4ce97c3ffa1bd0137df09f127a8196c) · [Upstream base](https://github.com/anomalyco/blood/tree/a1bf7ecb095e57b31109cd7173929ccede35d290) · [All compiler changes](server/analyzer.patch)
+**Fork this repository once.** Edit [compiler features](server/compiler/drive/lsp) or the [LSP protocol](server/compiler/lsp) and open a PR here. The test command fetches the rest of Blood from the [pinned upstream revision](server/upstream) and downloads a matching compiler if needed.
 
-With Blood 0.0.19 and its matching standard library on PATH, the Blood build prerequisites, Git and Python 3, run the build script with a new absolute path. It checks out the pinned upstream revision, applies the patch, builds the compiler, seals its standard library and runs protocol and ownership checks.
+```sh
+./scripts/server test
+```
+
+[Contributor guide](CONTRIBUTING.md) · [Backend tests](server/compiler/drive/lsp/lsp_tests.blood) · [Full compiler tree for the 0.1.0 release](https://github.com/sharifhsn/blood/tree/460e551fb4ce97c3ffa1bd0137df09f127a8196c)
+
+## Build and package
 
 ```sh
 scripts/build-server.sh "$PWD/local/build"
-BLOOD_SEED="$(command -v blood)" BLOOD_LSP="$PWD/local/build/server/blood" LSP_ENCODING=utf-8 python3 scripts/protocol.py
+BLOOD_SEED="$(scripts/server seed)" BLOOD_LSP="$PWD/local/build/server/blood" LSP_ENCODING=utf-8 python3 scripts/protocol.py
 (cd vscode && npm ci && npm run package)
 (cd zed && cargo build --release --locked --target wasm32-wasip2)
 ```

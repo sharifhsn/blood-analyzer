@@ -1,1 +1,1 @@
-server/analyzer.patch whitespace=-blank-at-eol
+*.blood text eol=lf

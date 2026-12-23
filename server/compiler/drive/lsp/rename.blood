@@ -1,0 +1,121 @@
+/// Plans only workspace edits. The client owns every file write. Before
+/// returning a rename, rebind the proposed buffers in a separate read-only
+/// session and require every changed token to resolve to one declaration.
+namespace blood.drive;
+
+priv fn lsp_plain_name(name: str) -> bool {
+    let tokens = blood.parse_lex(name) ?? return false
+    tokens.len() == 2 && tokens[0].kind is .Word && tokens[0].text == name && !name.starts_with("r#")
+}
+
+priv fn lsp_renameable(be: LspBackend, doc: blood.lsp.OpenDoc, offset: u64) -> Option<LspOccurrence> {
+    let hit = lsp_occurrence_at(be, doc, offset) ?? return .None
+    let d = be.defs[hit.symbol.row]
+    if d.is_upstream_std || !d.has_span || hit.span.hi > doc.text.len() { return .None }
+    let word = doc.text[hit.span.lo..hit.span.hi]
+    if !lsp_plain_name(word) { return .None }
+    if hit.symbol.local is .None {
+        if d.tag != "fn" && d.tag != "const" && d.tag != "struct" && d.tag != "enum" { return .None }
+        if word == "main" || be.entry_names.contains_str(d.display) || defs_last_segment(d.display) != word { return .None }
+    }
+    for occ in d.uses {
+        if occ.declaration && occ.symbol == hit.symbol { return .Some(hit) }
+    }
+    .None
+}
+
+priv fn lsp_has_errors(be: LspBackend) -> bool {
+    for uri in be.diagnostics.keys_view() {
+        if be.diagnostics.get_view_str(uri) is .Some(items) {
+            for diag in items.view_of() {
+                if diag.severity == .Some(blood.lsp.DIAG_ERROR) { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn lsp_rename(
+    be: LspBackend, doc: blood.lsp.OpenDoc, offset: u64, new_name: str,
+) -> blood.lsp.EditorResult needs { std.os.Libc, std.sys.Fs, std.sys.Process } {
+    let hit = lsp_renameable(be, doc, offset) ?? return .Refused("Select a workspace declaration or a resolved use.")
+    if !lsp_plain_name(new_name) { return .Refused("Choose a non-reserved Blood identifier.") }
+    if lsp_has_errors(be) { return .Refused("Resolve compiler errors before renaming.") }
+    let old = doc.text[hit.span.lo..hit.span.hi].clone()
+    let changes = Map.new<str, Vec<blood.lsp.TextEdit>>()
+    if old == new_name { return .Renamed(blood.lsp.WorkspaceEdit { changes }) }
+    let groups = Map.new<str, Vec<blood.lsp.ByteSpan>>()
+    let target = be.defs[hit.symbol.row]
+    for d in be.defs {
+        if hit.symbol.local is .Some(_) && d.def_index != hit.symbol.row { continue }
+        if hit.symbol.local is .None && d.container_name == target.container_name && defs_last_segment(d.display) == new_name {
+            return .Refused("That name is already defined in this namespace.")
+        }
+        for occ in d.uses {
+            if occ.symbol == hit.symbol { groups.push_entry<str, blood.lsp.ByteSpan>(d.path.clone(), occ.span) }
+        }
+    }
+
+    let trial = lsp_backend_new(be.cfg.clone())
+    defer lsp_backend_close(mut trial)
+    trial.client_root = be.client_root.clone()
+    trial.roots_ready = true
+    trial.encoding = be.encoding
+    trial.open_docs = be.open_docs.clone()
+    let cache = Map.new<str, (str, blood.lsp.LineIndex)>()
+    let checks: Vec<(str, u64)> = []
+    for path in groups.keys_view() {
+        let uri = lsp_uri_for_rel(be, be.uri_by_rel, path) ?? return .Refused("Missing source URI.")
+        let (text, index) = lsp_read_file_text(be, be.uri_by_rel, path, mut cache, false) ?? return .Refused("Cannot read the source file.")
+        if be.source_digests.get_cloned_str(path) != .Some(blood.query.as_digest(blood.ingest.source_digest(text))) {
+            return .Refused("Source changed since the last check.")
+        }
+        let spans = groups.get_cloned_str(path) ?? return .Refused("Missing reference spans.")
+        spans.sort_by(|a: blood.lsp.ByteSpan, b: blood.lsp.ByteSpan| -> Ordering { a.lo.cmp(b.lo) })
+        let updated = ""
+        let at = 0u64
+        let last = blood.lsp.ByteSpan.new(0, 0)
+        let edits: Vec<blood.lsp.TextEdit> = []
+        for span in spans {
+            if span == last { continue }
+            if span.lo < at || span.hi > text.len() || !text.is_char_boundary(span.lo) || !text.is_char_boundary(span.hi) ||
+                text[span.lo..span.hi] != old { return .Refused("Reference text changed or overlaps another edit.") }
+            updated.push(text[at..span.lo])
+            checks.push((uri.clone(), updated.len()))
+            updated.push(new_name)
+            edits.push(blood.lsp.TextEdit { range: span.to_range(index, text, be.encoding), new_text: new_name.clone() })
+            last = span
+            at = span.hi
+        }
+        updated.push(text[at..text.len()])
+        let version = if be.open_docs.get_view_str(uri) is .Some(current) { current.version } else { 0i64 }
+        let next = blood.lsp.OpenDoc {
+            uri: uri.clone(), language_id: "blood", version,
+            index: blood.lsp.LineIndex.build(updated), text: move updated,
+        }
+        trial.open_docs.insert(uri.clone(), next)
+        changes.insert(uri, edits)
+    }
+    let reply = lsp_refresh(mut trial)
+    if !(reply is .Diagnostics) || !trial.current_index || lsp_has_errors(trial) {
+        return .Refused("Blood could not verify the renamed code.")
+    }
+    let resolved: Option<LspSymbol> = .None
+    for (uri, off) in checks {
+        let buffer = trial.open_docs.get_view_str(uri) ?? return .Refused("Missing renamed document.")
+        let occ = lsp_occurrence_at(trial, buffer, off) ?? return .Refused("A renamed reference no longer resolves.")
+        if resolved is .Some(previous) && previous != occ.symbol {
+            return .Refused("That name would change which binding a reference uses.")
+        }
+        resolved = .Some(occ.symbol)
+    }
+    let symbol = resolved ?? return .Refused("No rename targets.")
+    let seen = Set.new<str>()
+    for d in trial.defs {
+        for occ in d.uses {
+            if occ.symbol == symbol { let _ = seen.insert("${d.path}:${occ.span.lo}") }
+        }
+    }
+    if seen.len() != checks.len() { return .Refused("That name would capture existing references.") }
+    .Renamed(blood.lsp.WorkspaceEdit { changes })
+}

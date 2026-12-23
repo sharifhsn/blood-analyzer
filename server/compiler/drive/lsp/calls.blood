@@ -1,0 +1,235 @@
+/// Function signatures, parameter hints and active argument selection share
+/// the compiler's printed signatures and the source lexer.
+namespace blood.drive;
+
+priv struct LspParam {
+    priv name: str
+    priv label: str
+    priv lo: u64
+    priv end: u64
+}
+
+priv fn lsp_params(sig: str) -> Vec<LspParam> {
+    let ts = blood.parse_lex(sig) ?? return []
+    let result: Vec<LspParam> = []
+    let level = 0u64
+    let started = false
+    let first = 0u64
+    let name = ""
+    for i in 0..ts.len() {
+        let word = ts[i].text
+        if !started && level == 0 && word == "(" {
+            started = true
+            first = i + 1
+            continue
+        }
+        if started && level == 0 && (word == "," || word == ")") {
+            if i > first && name != "" {
+                let lo = ts[first].span.lo.to_u64()
+                let end = ts[i].span.lo.to_u64()
+                result.push(LspParam { name: name.clone(), label: sig[lo..end].trim(), lo, end })
+            }
+            if word == ")" { break }
+            first = i + 1
+            name = ""
+        } else if started && level == 0 && word == ":" && i > first && name == "" {
+            name = ts[i - 1].text.clone()
+        } else if word == "<" || word == "(" || word == "[" || word == "{" {
+            level += 1
+        } else if word == ">>" {
+            if level >= 2 { level -= 2 }
+        } else if word == ">" || word == ")" || word == "]" || word == "}" {
+            if level > 0 { level -= 1 }
+        }
+    }
+    result
+}
+
+priv fn lsp_signature(sig: str, docs: str, receiver: bool, active: u32) -> Option<blood.lsp.SignatureHelp> {
+    let args = lsp_params(sig)
+    let skip: u64 = if receiver && !args.is_empty() { 1 } else { 0 }
+    let label = sig.clone()
+    if skip == 1 {
+        let end = if args.len() > 1 { args[1].lo } else { args[0].end }
+        label = sig[0..args[0].lo].clone()
+        label.push(sig[end..sig.len()])
+    }
+    let parameters: Vec<blood.lsp.ParameterInformation> = []
+    for i in skip..args.len() {
+        parameters.push(blood.lsp.ParameterInformation { label: args[i].label.clone() })
+    }
+    let index = if active.to_u64() < parameters.len() { active } else if parameters.len() > 0 { (parameters.len() - 1).to_u32() } else { 0u32 }
+    let documentation: Option<blood.lsp.MarkupContent> = if docs == "" { .None }
+        else { .Some(blood.lsp.MarkupContent { kind: blood.lsp.MARKUP_MARKDOWN, value: docs.clone() }) }
+    let info = blood.lsp.SignatureInformation { label, documentation, parameters }
+    .Some(blood.lsp.SignatureHelp { signatures: [info], active_parameter: index })
+}
+
+/// Skip type arguments at a call head, including a final nested '>>'.
+priv fn lsp_before_type_args(ts: Vec<blood.LexToken>, end: u64) -> u64 {
+    let i = end
+    let depth = 0u64
+    while i > 0 {
+        i -= 1
+        let word = ts[i].text
+        if word == ">" { depth += 1 }
+        else if word == ">>" { depth += 2 }
+        else if word == "<" && depth > 0 {
+            depth -= 1
+            if depth == 0 { return i }
+        } else if word == ";" || word == "{" || word == "}" { break }
+    }
+    end
+}
+
+/// Find the innermost unfinished call. Quoted strings and comments cannot
+/// introduce separators. Closed argument lists count as one expression.
+priv fn lsp_call_head(ts: Vec<blood.LexToken>) -> Option<(u64, u32)> {
+    let i = ts.len()
+    let depth = 0u64
+    let active = 0u32
+    while i > 0 {
+        i -= 1
+        let word = ts[i].text
+        if word == ")" || word == "]" || word == "}" { depth += 1 }
+        else if word == "(" || word == "[" || word == "{" {
+            if depth > 0 { depth -= 1; continue }
+            if word != "(" || i == 0 { return .None }
+            let end = if ts[i - 1].text == ">" || ts[i - 1].text == ">>" { lsp_before_type_args(ts, i) } else { i }
+            if end == 0 { return .None }
+            let head = end - 1
+            if head > 0 && ts[head - 1].text == "fn" { return .None }
+            return .Some((head, active))
+        } else if depth == 0 {
+            if word == "," { active += 1 }
+            else if word == ";" { return .None }
+            else if word == ">" || word == ">>" {
+                let before = lsp_before_type_args(ts, i + 1)
+                if before <= i { i = before }
+            }
+        }
+    }
+    .None
+}
+
+priv fn lsp_service_signature(d: LspDefInfo, name: str, active: u32) -> Option<blood.lsp.SignatureHelp> {
+    for op in d.operations {
+        if op.name == name { return lsp_signature(op.sig, op.docs, false, active) }
+    }
+    .None
+}
+
+priv fn lsp_signature_help(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Option<blood.lsp.SignatureHelp> needs { std.sys.Fs } {
+    let ts = blood.parse_lex(doc.text[0..off]) ?? return .None
+    let (head, active) = lsp_call_head(ts) ?? return .None
+    let name = ts[head].text.clone()
+    let start = head
+    while start >= 2 && ts[start - 1].text == "." && ts[start - 2].kind is .Word { start -= 2 }
+    if start > 0 && ts[start - 1].text == "fn" { return .None }
+    let owner = ""
+    for k in start..head {
+        if ts[k].text != "." { owner = blood.declared_join(owner, ts[k].text) }
+    }
+    // Prefer the resolved call at this exact token, including chained dot calls.
+    if lsp_occurrence_at(be, doc, ts[head].span.lo.to_u64()) is .Some(occ) {
+        if occ.symbol.local is .Some(_) || occ.declaration { return .None }
+        let d = be.defs[occ.symbol.row]
+        if d.tag == "fn" {
+            let dot = head > 0 && ts[head - 1].text == "."
+            let explicit = owner != "" && (owner == defs_last_segment(d.container_name ?? "") || d.display == blood.declared_join(owner, name))
+            return lsp_signature(d.sig, d.doc, dot && !explicit, active)
+        }
+    }
+    let ns = ""
+    let instance = false
+    let local_sig = ""
+    if lsp_cursor_tree(be, doc, off, off) is .Some(tree) {
+        ns = tree.ns.clone()
+        for scope in tree.scopes { if scope.span.lo.to_u64() < off { ns = scope.ns.clone() } }
+        let bindings = lsp_visible_bindings(mut be, doc, tree, ns, off)
+        if owner == "" && bindings.contains_str(name) { return .None }
+        if owner != "" && bindings.get_cloned_str(owner) is .Some(ty) {
+            if ty == "" { return .None }
+            owner = ty
+            instance = true
+        }
+        for item in tree.items {
+            if item.kind is .Fn && item.name == blood.declared_join(owner, name) && item.span.hi.to_u64() <= off {
+                local_sig = extract_def_sig(doc.text[item.span.lo.to_u64()..item.span.hi.to_u64()], item.name, "fn")
+            }
+        }
+    } else {
+        for i in 1..ts.len() {
+            if ts[i - 1].text == "namespace" { ns = ts[i].text.clone() }
+        }
+    }
+    if head > 0 && ts[head - 1].text == "." && owner == "" { return .None }
+    if owner != "" && !owner.contains(".") {
+        if blood.resolve.prelude_companion_ns(owner) is .Some(module) { owner = "std.$module" }
+        else if blood.resolve.std_prelude().get_cloned(owner) is .Some(full) { owner = full }
+    }
+    let full = blood.declared_join(owner, name)
+    let scoped = blood.declared_join(ns, full)
+    for d in be.defs {
+        if d.tag == "fn" && (d.display == scoped || d.display == full) {
+            return lsp_signature(d.sig, d.doc, instance, active)
+        }
+        if d.tag == "service" && (owner == d.display || blood.declared_join(ns, owner) == d.display) {
+            return lsp_service_signature(d, name, active)
+        }
+    }
+    if be.std_members.get_cloned_str(owner) is .Some(members) {
+        for m in members {
+            if m.name != name { continue }
+            lsp_std_docs(be.std_lib, mut be.std_docs, m.path)
+            if be.std_docs.functions.get_cloned_str(full) is .Some(f) {
+                return lsp_signature(f.sig, f.docs, instance, active)
+            }
+        }
+    }
+    if local_sig != "" { return lsp_signature(local_sig, "", instance, active) }
+    .None
+}
+
+/// Only resolved calls contribute parameter hints. Actual argument spans
+/// come from the source map, so nested calls and implicit receivers line up.
+priv fn lsp_argument_hints(
+    be: LspBackend, d: K2Def, indexed: LspDefInfo, doc: blood.lsp.OpenDoc,
+    mut hints: Vec<blood.lsp.InlayHint>,
+) {
+    let seen = Set.new<u64>()
+    for occ in indexed.uses {
+        if occ.declaration || occ.symbol.local is .Some(_) { continue }
+        let eid = occ.expr ?? continue
+        let e = eid.to_u64()
+        if e >= d.def.exprs.len() || e >= d.spans.len() { continue }
+        let .Call { args, has_member, member, .. } = d.def.exprs[e] else { continue }
+        if args.is_empty() { continue }
+        let target = be.defs[occ.symbol.row]
+        let params: Vec<LspParam> = []
+        if target.tag == "fn" {
+            params = target.params.clone()
+        } else if target.tag == "service" && has_member {
+            for op in target.operations {
+                if op.name == member { params = lsp_params(op.sig); break }
+            }
+        }
+        let call = d.spans[e]
+        let limit = indexed.span.lo + call.rel_lo.to_u64() + call.len.to_u64()
+        for i in 0..args.len() {
+            if i >= params.len() { break }
+            let name = params[i].name
+            if name == "" || name.starts_with("_") { continue }
+            let arg = args[i].value.id
+            if arg >= d.spans.len() { continue }
+            let span = d.spans[arg]
+            let lo = indexed.span.lo + span.rel_lo.to_u64()
+            let hi = lo + span.len.to_u64()
+            if lo <= occ.span.hi || hi <= lo || hi > limit || hi > doc.text.len() { continue }
+            if !doc.text.is_char_boundary(lo) || !doc.text.is_char_boundary(hi) { continue }
+            if doc.text[lo..hi] == name || !seen.insert(lo) { continue }
+            let position = doc.index.offset_to_position(doc.text, lo, be.encoding)
+            hints.push(blood.lsp.InlayHint { position, label: "$name: ", kind: 2 })
+        }
+    }
+}

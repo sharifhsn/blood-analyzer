@@ -1,0 +1,158 @@
+/// Recovery belongs to the editor overlay. Never publish an approximate
+/// source to the workspace, use it for rename, or trust an incomplete graph
+/// as proof of unreachability.
+namespace blood.drive;
+
+priv struct LspRecovery {
+    priv texts: Map<str, str> = Map.new()
+    priv gaps: Map<str, Vec<blood.TextSpan>> = Map.new()
+    priv errors: Vec<blood.ingest.LocatedFault> = []
+    priv omitted: Set<str> = Set.new()
+    priv retry: bool = false
+}
+
+priv fn lsp_damaged(be: LspBackend, rel: str, offset: u64) -> bool {
+    let gaps = be.recovery.gaps.get_view_str(rel) ?? return false
+    for gap in gaps.view_of() {
+        if gap.lo.to_u64() <= offset && offset < gap.hi.to_u64() { return true }
+    }
+    false
+}
+
+/// Syntax recovery depends only on the source of this file. Binding failures
+/// must be reconsidered on every edit, even an edit to another open file.
+priv fn lsp_use_syntax(mut recovery: LspRecovery, rel: str, source: blood.RecoveredSource) {
+    for name in source.omitted { let _ = recovery.omitted.insert(name.clone()) }
+    recovery.texts.insert(rel.clone(), source.text.clone())
+    recovery.gaps.insert(rel.clone(), source.gaps.clone())
+    recovery.errors.push(blood.ingest.LocatedFault {
+        path: rel.clone(), span: blood.TextSpan { lo: 0, hi: 0 }, diags: source.diags.clone(), whole_file: true,
+    })
+}
+
+/// A malformed header cannot safely supply a signature. Only fold a
+/// lookup failure when the lost declaration explains this precise path.
+priv fn lsp_blocked_name(lost: Set<str>, tree: Option<blood.Surface>, src: str, f: blood.ingest.LocatedFault) -> bool {
+    if lost.is_empty() || !qv2_is_unbound_only(f) || f.diags.len() != 1 { return false }
+    let .Text { lo, .. } = f.diags[0].site else { return false }
+    let start = lo.to_u64()
+    if start >= src.len() || !lsp_is_ident_byte(src.byte(start)) { return false }
+    let end = start
+    while end < src.len() && (lsp_is_ident_byte(src.byte(end)) || src.byte(end) == '.') { end += 1 }
+    let name = src[start..end].clone()
+    if name.contains(".") { return lost.contains_str(name) }
+    let .Some(s) = tree else { return false }
+    for item in s.items {
+        if item.span.lo <= lo && lo < item.span.hi { return lost.contains_str(blood.declared_join(item.ns, name)) }
+    }
+    false
+}
+
+/// Work in batches, once for parser failures and then for refused bindings.
+/// A failed parse temporarily removes *all* names in that file. Defer
+/// unbound-name reports until the surviving names have entered the index.
+priv fn lsp_recover_import(
+    mut be: LspBackend, faults: Vec<blood.ingest.LocatedFault>,
+    delta: blood.ingest.IngestDelta, uris: Map<str, str>, upstream: Set<str>,
+) -> bool {
+    let parse_paths = Set.new<str>()
+    let refused = Map.new<str, Vec<blood.TextSpan>>()
+    for f in faults {
+        let path = cli_path_key(f.path)
+        if upstream.contains_str(path) { continue }
+        if f.whole_file {
+            let _ = parse_paths.insert(path)
+        } else if f.span.lo < f.span.hi {
+            let site = f.span
+            if !f.diags.is_empty() && f.diags[0].site is .Text { lo, hi } && lo >= f.span.lo && lo < f.span.hi {
+                site = blood.TextSpan { lo, hi }
+            }
+            refused.push_entry<str, blood.TextSpan>(path, site)
+        }
+    }
+    for op in delta.ops {
+        let .Upsert { unit } = op else { continue }
+        let path = cli_path_key(unit.path)
+        if !parse_paths.is_empty() {
+            if !parse_paths.contains_str(path) || be.recovery.texts.contains_str(path) { continue }
+            let source = blood.recover_source(unit.text, [])
+            if source.diags.is_empty() || source.text == unit.text { continue }
+            lsp_use_syntax(mut be.recovery, path, source)
+            if uris.get_cloned_str(path) is .Some(uri) {
+                be.syntax_recovery.insert(uri, move source)
+            }
+        } else {
+            let spans = refused.get_cloned_str(path) ?? continue
+            let source = blood.recover_source(unit.text, spans)
+            if source.text == unit.text { continue }
+            let tree: Option<blood.Surface> = if be.recovery.omitted.is_empty() { .None } else { (try blood.parse(unit.text)).ok() }
+            for f in faults {
+                if cli_path_key(f.path) != path || lsp_damaged(be, path, f.span.lo.to_u64()) { continue }
+                if lsp_blocked_name(be.recovery.omitted, tree, unit.text, f) { continue }
+                be.recovery.errors.push(f.clone())
+            }
+            for name in source.omitted { let _ = be.recovery.omitted.insert(name.clone()) }
+            for gap in source.gaps { be.recovery.gaps.push_entry<str, blood.TextSpan>(path.clone(), gap) }
+            be.recovery.texts.insert(path, source.text.clone())
+        }
+        be.recovery.retry = true
+    }
+    be.recovery.retry
+}
+
+/// The checker already recovers independent typed statements. Render
+/// separate source sites as separate editor diagnostics while keeping the
+/// CLI's existing causal grouping for borrow, escape and ownership faults.
+priv fn lsp_issue_groups(issue: blood.query.QueryIssue) -> Option<Vec<blood.drive_core.Fault>> {
+    let fault = blood_core.unpacked<blood.drive_core.Fault>(issue.fault.view_of()) ?? return .None
+    if fault.stage is .Check && fault.why is .Rejected { diags } && diags.len() > 1 {
+        let groups: Vec<blood.drive_core.Fault> = []
+        for d in diags {
+            groups.push(blood.drive_core.Fault.rejected(fault.stage, fault.item, [d.clone()]))
+        }
+        return .Some(groups)
+    }
+    .Some(blood.diag.diagnostic_groups(move fault))
+}
+
+/// Keep only diagnostics justified by the current query result. Even if a
+/// member's identity survives an edit, its dependencies, presentation or
+/// location may have changed. Never reuse a converted LSP range.
+priv struct LspMemberDiagnostics {
+    priv fault: Vec<u8>
+    priv source: blood.ingest.SourceMap
+    priv anchor: blood.ingest.ItemAnchor
+    priv path: str
+    priv name: str
+    priv slots: Vec<str>
+    priv messages: Vec<ws.Diagnostic>
+}
+
+priv fn lsp_member_messages(
+    issue: blood.query.QueryIssue, context: Option<blood.diag.DiagSpanContext>,
+    mut previous: Map<blood_core.DefId, LspMemberDiagnostics>,
+    mut current: Map<blood_core.DefId, LspMemberDiagnostics>,
+) -> Option<Vec<ws.Diagnostic>> {
+    let id = issue.member
+    // Derived and deep cross-package explanations carry additional name
+    // tables. Render them from the current checkout each time.
+    let simple = issue.group is .None && context is .Some(.Store { ctx, hint }) &&
+        hint == "" && ctx.anchor is .Some(_) && ctx.deep.is_empty() && ctx.origins.is_empty()
+    if simple && context is .Some(.Store { ctx: site, .. }) && previous.remove(id) is .Some(old) {
+        if old.fault == issue.fault && old.path == site.path && site.anchor == .Some(old.anchor) &&
+            old.source == site.smap && old.name == site.pres.name && old.slots == site.pres.slots {
+            let messages = old.messages.clone()
+            current.insert(id, move old)
+            return .Some(messages)
+        }
+    }
+    let groups = lsp_issue_groups(issue) ?? return .None
+    let messages = [blood.diag.hydrate_fault_with_peers(g, context, Map.new(), 0u32) for g in groups]
+    if simple && context is .Some(.Store { ctx: site, .. }) && site.anchor is .Some(anchor) {
+        current.insert(id, LspMemberDiagnostics {
+            fault: issue.fault.clone(), source: site.smap.clone(), anchor, path: site.path.clone(),
+            name: site.pres.name.clone(), slots: site.pres.slots.clone(), messages: messages.clone(),
+        })
+    }
+    .Some(messages)
+}

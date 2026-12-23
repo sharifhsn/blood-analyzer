@@ -1,0 +1,23 @@
+name: Native LSP
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BLOOD_JOBS: '3'
+      BLOOD_CALLS: 'off'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test contributor workflow
+        run: python3 scripts/test-server-workflow.py
+      - name: Run native LSP tests
+        run: scripts/server test

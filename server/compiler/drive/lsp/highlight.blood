@@ -1,0 +1,114 @@
+/// Both editor highlighters use the reference index. Token kinds follow
+/// the order of the semantic legend advertised in default_capabilities.
+namespace blood.drive;
+
+priv fn lsp_write_token(ts: Vec<blood.LexToken>, at: u64) -> bool {
+    if at > 0 && at < ts.len() && ts[at - 1].text == "mut" { return true }
+    if at + 1 >= ts.len() { return false }
+    let next = ts[at + 1].text
+    if next == "=" { return true }
+    if at + 2 >= ts.len() || ts[at + 2].text != "=" { return false }
+    next == "+" || next == "-" || next == "*" || next == "/" || next == "%" ||
+        next == "&" || next == "|" || next == "^" || next == ">>" || next == "<<"
+}
+
+priv fn lsp_highlights(be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Vec<blood.lsp.DocumentHighlight> {
+    let hit = lsp_occurrence_at(be, doc, off) ?? return []
+    let out: Vec<blood.lsp.DocumentHighlight> = []
+    let seen = Set.new<u64>()
+    for d in be.defs {
+        if hit.symbol.local is .Some(_) && hit.symbol.row != d.def_index { continue }
+        if be.uri_by_rel.get_view_str(d.path) is .Some(uri) && uri == doc.uri {
+            for occ in d.uses {
+                if occ.symbol != hit.symbol || !seen.insert(occ.span.lo) { continue }
+                let range = occ.span.to_range(doc.index, doc.text, be.encoding)
+                out.push(blood.lsp.DocumentHighlight { range, kind: if occ.declaration || occ.write { 3 } else { 2 } })
+            }
+        }
+    }
+    out.sort_by(|a: blood.lsp.DocumentHighlight, b: blood.lsp.DocumentHighlight| -> Ordering {
+        blood.lsp.compare_ranges(a.range, b.range)
+    })
+    out
+}
+
+priv fn lsp_symbol_style(d: LspDefInfo, occ: LspOccurrence) -> (u32, u32) {
+    let flags: u32 = if occ.declaration { 1 } else if occ.write { 4 } else { 0 }
+    if occ.symbol.local is .Some(_) {
+        return (if occ.parameter { 1 } else { 0 }, flags)
+    }
+    if d.is_upstream_std { flags += 8 }
+    if d.tag == "const" { return (0, flags + 2) }
+    if d.tag == "fn" {
+        let (_, _, method) = defs_owner_of(d.display, d.tag)
+        return (if method { 3 } else { 2 }, flags)
+    }
+    if d.tag == "struct" { return (4, flags) }
+    if d.tag == "enum" { return (5, flags) }
+    if d.tag == "trait" || d.tag == "service" { return (6, flags) }
+    (7, flags)
+}
+
+/// Syntactic positions that have no top-level K2 symbol, such as fields
+/// and the operation following a service name. Leave uncertain words alone.
+priv fn lsp_token_style(ts: Vec<blood.LexToken>, i: u64) -> Option<(u32, u32)> {
+    if !(ts[i].kind is .Word) { return .None }
+    let prev = if i > 0 { ts[i - 1].text.clone() } else { "" }
+    let next = if i + 1 < ts.len() { ts[i + 1].text.clone() } else { "" }
+    if prev == "fn" { return .Some((2, 1)) }
+    if prev == "let" { return .Some((0, 1)) }
+    if prev == "struct" { return .Some((4, 1)) }
+    if prev == "enum" { return .Some((5, 1)) }
+    if prev == "service" || prev == "trait" { return .Some((6, 1)) }
+    if prev == "namespace" { return .Some((9, 0)) }
+    if next == ":" { return .Some((8, 0)) }
+    if next == "(" { return .Some((if prev == "." { 3 } else { 2 }, 0)) }
+    if next == "." { return .Some((9, 0)) }
+    if prev == "." {
+        if defs_is_type_segment(ts[i].text) { return .Some((10, 0)) }
+        return .Some((8, if lsp_write_token(ts, i) { 4 } else { 0 }))
+    }
+    if defs_is_type_segment(ts[i].text) { return .Some((7, 0)) }
+    .None
+}
+
+priv fn lsp_semantic_tokens(be: LspBackend, doc: blood.lsp.OpenDoc, range: Option<blood.lsp.Range>) -> blood.lsp.SemanticTokens {
+    let data: Vec<u32> = []
+    let ts = blood.parse_lex(doc.text) ?? return blood.lsp.SemanticTokens { data: [] }
+    let span = if range is .Some(r) { blood.lsp.range_to_span(doc.index, doc.text, r, be.encoding) }
+        else { blood.lsp.ByteSpan.new(0, doc.text.len()) }
+    let styles = Map.new<u64, (u32, u32)>()
+    if be.current_index {
+        for d in be.defs {
+            if d.span.hi <= span.lo || d.span.lo >= span.hi || !d.has_span { continue }
+            if be.uri_by_rel.get_view_str(d.path) is .Some(uri) && uri == doc.uri {
+                for occ in d.uses {
+                    if span.contains(occ.span.lo) {
+                        styles.insert(occ.span.lo, lsp_symbol_style(be.defs[occ.symbol.row], occ))
+                    }
+                }
+            }
+        }
+    }
+    let line = 0u32
+    let col = 0u32
+    for i in lsp_token_at(ts, span.lo)..ts.len() {
+        let t = ts[i]
+        let lo = t.span.lo.to_u64()
+        let hi = t.span.hi.to_u64()
+        if lo >= span.hi { break }
+        if hi <= lo || hi > span.hi { continue }
+        if !(t.kind is .Word || t.kind is .Context || t.kind is .TypeHead) { continue }
+        let style = if styles.get_cloned(lo) is .Some(pair) { pair } else { lsp_token_style(ts, i) ?? continue }
+        let r = blood.lsp.ByteSpan.new(lo, hi).to_range(doc.index, doc.text, be.encoding)
+        if r.start.line != r.end.line || r.end.character <= r.start.character { continue }
+        data.push(r.start.line - line)
+        data.push(if r.start.line == line { r.start.character - col } else { r.start.character })
+        data.push(r.end.character - r.start.character)
+        data.push(style.0)
+        data.push(style.1)
+        line = r.start.line
+        col = r.start.character
+    }
+    blood.lsp.SemanticTokens { data }
+}

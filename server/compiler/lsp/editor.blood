@@ -1,0 +1,153 @@
+/// Native editor requests use the backend's open buffer by URI and version.
+/// Only the requested span and request-specific arguments cross the boundary.
+namespace blood.lsp;
+
+@derive(std.Json, std.Eq)
+pub struct SignatureOptions {
+    @std.Json(rename: "triggerCharacters") pub trigger_characters: Vec<str>
+}
+
+@derive(std.Json, std.Eq)
+pub struct RenameOptions {
+    @std.Json(rename: "prepareProvider") pub prepare_provider: bool
+}
+
+@derive(std.Json, std.Eq)
+pub struct TokenLegend {
+    @std.Json(rename: "tokenTypes") pub token_types: Vec<str>
+    @std.Json(rename: "tokenModifiers") pub token_modifiers: Vec<str>
+}
+
+@derive(std.Json, std.Eq)
+pub struct SemanticOptions {
+    pub legend: TokenLegend
+    pub full: bool
+    pub range: bool
+}
+
+@derive(std.Json, std.Eq)
+pub struct ActionOptions {
+    @std.Json(rename: "codeActionKinds") pub code_action_kinds: Vec<str>
+}
+
+@derive(std.Json)
+pub struct ParameterInformation { pub label: str }
+
+@derive(std.Json)
+pub struct SignatureInformation {
+    pub label: str
+    @std.Json(omit_empty: true) pub documentation: Option<MarkupContent> = .None
+    pub parameters: Vec<ParameterInformation>
+}
+
+@derive(std.Json)
+pub struct SignatureHelp {
+    @std.Json(rename_all: "camelCase") pub signatures: Vec<SignatureInformation>
+    pub active_signature: u32 = 0
+    pub active_parameter: u32
+}
+
+@derive(std.Json)
+pub struct DocumentHighlight { pub range: Range, pub kind: u32 }
+
+@derive(std.Json)
+pub struct SemanticTokens { pub data: Vec<u32> }
+
+@derive(std.Json)
+pub struct TextEdit {
+    pub range: Range
+    @std.Json(rename: "newText") pub new_text: str
+}
+
+@derive(std.Json)
+pub struct WorkspaceEdit { pub changes: Map<str, Vec<TextEdit>> }
+
+@derive(std.Json)
+pub struct CodeAction {
+    pub title: str
+    pub kind: str = "quickfix"
+    pub diagnostics: Vec<Diagnostic>
+    pub edit: WorkspaceEdit
+}
+
+@derive(std.Json)
+priv struct RenameParams {
+    @std.Json(rename_all: "camelCase") priv text_document: TextDocumentIdentifier
+    priv position: Position
+    priv new_name: str
+}
+
+@derive(std.Json)
+priv struct ActionContext {
+    priv only: Vec<str> = []
+}
+
+@derive(std.Json)
+priv struct ActionParams {
+    @std.Json(rename: "textDocument") priv text_document: TextDocumentIdentifier
+    priv range: Range
+    priv context: ActionContext
+}
+
+pub enum EditorQuery {
+    Signature { position: Position }
+    Highlights { position: Position }
+    PrepareRename { position: Position }
+    Rename { position: Position, new_name: str }
+    Tokens { range: Option<Range> }
+    Actions { range: Range }
+}
+
+pub enum EditorResult {
+    Signature(Option<SignatureHelp>)
+    Highlights(Vec<DocumentHighlight>)
+    Prepared(Option<Range>)
+    Renamed(WorkspaceEdit)
+    Tokens(SemanticTokens)
+    Actions(Vec<CodeAction>)
+    Refused(str)
+    Empty
+}
+
+priv fn editor_reply(move id: RpcId, move result: EditorResult) -> RpcResponse {
+    match move result {
+        .Signature(.Some(help)) => rpc_ok(id, std.json.encode<SignatureHelp>(help))
+        .Highlights(items) => rpc_ok(id, std.json.encode<Vec<DocumentHighlight>>(items))
+        .Prepared(.Some(range)) => rpc_ok(id, std.json.encode<Range>(range))
+        .Renamed(edit) => rpc_ok(id, std.json.encode<WorkspaceEdit>(edit))
+        .Tokens(tokens) => rpc_ok(id, std.json.encode<SemanticTokens>(tokens))
+        .Actions(items) => rpc_ok(id, std.json.encode<Vec<CodeAction>>(items))
+        .Refused(message) => rpc_err(id, ERR_REQUEST_FAILED, message)
+        .Signature(.None) | .Prepared(.None) | .Empty => rpc_ok_null(id)
+    }
+}
+
+priv fn editor_request(mut s: Server, move id: RpcId, method: str, raw: str) -> Vec<LspEvent> {
+    let (uri, query) = if method == "textDocument/semanticTokens/full" {
+        let p = std.json.decode<DocumentSymbolParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid semantic token request")
+        (p.text_document.uri, EditorQuery.Tokens { range: .None })
+    } else if method == "textDocument/semanticTokens/range" {
+        let p = std.json.decode<InlayHintParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid token range")
+        (p.text_document.uri, EditorQuery.Tokens { range: .Some(p.range) })
+    } else if method == "textDocument/codeAction" {
+        let p = std.json.decode<ActionParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid code action request")
+        if !p.context.only.is_empty() && !p.context.only.contains("quickfix") {
+            return send_event(encode_rpc_response(rpc_ok(id, "[]")))
+        }
+        (p.text_document.uri, EditorQuery.Actions { range: p.range })
+    } else if method == "textDocument/rename" {
+        let p = std.json.decode<RenameParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid rename request")
+        (p.text_document.uri, EditorQuery.Rename { position: p.position, new_name: p.new_name })
+    } else {
+        let p = std.json.decode<TextDocumentPositionParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid document position")
+        let q = match method {
+            "textDocument/signatureHelp" => EditorQuery.Signature { position: p.position }
+            "textDocument/documentHighlight" => EditorQuery.Highlights { position: p.position }
+            _ => EditorQuery.PrepareRename { position: p.position }
+        }
+        (p.text_document.uri, q)
+    }
+    let version = s.docs.version(uri) ?? return send_event(encode_rpc_response(rpc_ok_null(id)))
+    let token = record_in_flight(mut s, id, PendingRequestKind.Editor)
+    action_event(LspAction.Editor { id, uri, version, query, token })
+}

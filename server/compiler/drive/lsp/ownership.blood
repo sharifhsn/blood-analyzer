@@ -1,0 +1,84 @@
+/// Read the same checked Access output as the ownership checker. Keep paths
+/// anchored to resolved type IDs. If an external layout is unavailable, show a
+/// conservative projection rather than guessing a field name from its spelling.
+namespace blood.drive
+
+priv fn analyzer_path(
+    read: K2Read, item: LspDefInfo, g: blood.cfg.Cfg,
+    slots: Vec<Option<blood.ingest.Lineage>>, path: blood.ParamPath,
+) -> str {
+    let i = path.input.to_u64()
+    if i >= item.params.len() || i >= g.locals.rows.len() { return "" }
+    let label = item.params[i].name.clone()
+    for depth in 0..path.steps.len() {
+        match path.steps[depth] {
+            .Element => label.push("[*]")
+            .Deref => label.push(".*")
+            .Field(index) => {
+                let field: Option<str> = if depth == 0 {
+                    analyzer_field(read, g, slots, g.locals.rows[i].ty, index)
+                } else { .None }
+                label.push(".")
+                label.push(field ?? "#$index")
+            }
+            .VariantField { variant, index } => label.push(".variant[$variant].#$index")
+            .UnionField(index) => label.push(".union[$index]")
+        }
+    }
+    if label.contains("`") { return "" }
+    "`$label`"
+}
+
+priv fn analyzer_field(
+    read: K2Read, g: blood.cfg.Cfg, slots: Vec<Option<blood.ingest.Lineage>>,
+    ty: blood.TyId, index: u32,
+) -> Option<str> {
+    let .Named { slot, .. } = g.types.nodes[blood.Ordinal.index(ty)] else { return .None }
+    if slot.forwarded || slot.slots.len() != 1 { return .None }
+    let s = slot.slots[0].to_u64()
+    if s >= slots.len() { return .None }
+    let lin = slots[s] ?? return .None
+    let row = read.by_id.get_cloned(blood.query.as_id(lin)) ?? return .None
+    if row >= read.defs.len() || !read.defs[row].loaded { return .None }
+    let .Struct { fields, .. } = read.defs[row].def.kind else { return .None }
+    let n = index.to_u64()
+    if n >= fields.len() || fields[n].private { return .None }
+    .Some(fields[n].name.clone())
+}
+
+priv fn analyzer_list(
+    read: K2Read, item: LspDefInfo, g: blood.cfg.Cfg,
+    slots: Vec<Option<blood.ingest.Lineage>>, rows: Vec<Vec<blood.ParamPath>>,
+) -> str {
+    let names: Vec<str> = []
+    for row in rows {
+        for path in row {
+            let text = analyzer_path(read, item, g, slots, path)
+            if text == "" || names.contains(text) { continue }
+            if names.len() == 12 { let joined = std.text.join(names, ", "); return "$joined, …" }
+            names.push(text)
+        }
+    }
+    std.text.join(names, ", ")
+}
+
+priv fn analyzer_ownership(mut cs: blood.query.QuerySession, read: K2Read, item: LspDefInfo) -> str needs { std.sys.Fs } {
+    if item.tag != "fn" || item.params.len() == 0 { return "" }
+    let raw = query_output_opt(mut cs, blood.query.member_product(item.id, .Access), .ControlFlowLoan) ?? return ""
+    let facts = blood.query.decode_answer<blood.query.BodyFactsSig>(raw.view_of()) ?? return ""
+    let .Some(sig) = facts.sig else { return "" }
+    let core = query_output_opt(mut cs, blood.query.member_product(item.id, .Check), .TypedCore) ?? return ""
+    let checked = blood.query.decode_answer<blood.query.CheckCore>(core.view_of()) ?? return ""
+    let .Checked { cfg, slot_lineages, .. } = checked.types else { return "" }
+    if cfg.header.param_count.to_u64() != item.params.len() { return "" }
+    let lines: Vec<str> = []
+    let reads = analyzer_list(read, item, cfg, slot_lineages, sig.reads)
+    let changes = analyzer_list(read, item, cfg, slot_lineages, sig.changes)
+    if reads != "" { lines.push("**May read** $reads") }
+    if changes != "" { lines.push("**May change** $changes") }
+    if sig.origins.len() != 0 {
+        let borrows = analyzer_list(read, item, cfg, slot_lineages, sig.origins[0])
+        if borrows != "" { lines.push("**Result may borrow** $borrows") }
+    }
+    std.text.join(lines, "\n\n")
+}

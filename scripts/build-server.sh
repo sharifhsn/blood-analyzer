@@ -4,14 +4,12 @@ set -eu
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 target=${1:?Pass a new absolute working directory}
 case "$target" in /*) ;; *) echo "Use an absolute path" >&2; exit 2;; esac
-mkdir "$target"
-seed=$(command -v blood)
+seed=$("$root/scripts/server" seed)
 "$seed" --version | grep -F "blood 0.0.19 "
-git init -q "$target/compiler"
+mkdir -p "$(dirname "$target")"
+mkdir "$target"
+"$root/scripts/server" prepare --dir "$target/compiler"
 cd "$target/compiler"
-git fetch -q --depth=1 https://github.com/anomalyco/blood.git "$(cat "$root/server/upstream")"
-git checkout -q --detach FETCH_HEAD
-git apply --index "$root/server/analyzer.patch"
 mkdir "$target/server"
 case $(uname -s) in
   Darwin) opt=3; lto=thin ;;

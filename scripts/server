@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Assemble the pinned Blood checkout and run focused native LSP tests."""
+import argparse
+import hashlib
+import platform
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "server"
+UPSTREAM = "https://github.com/anomalyco/blood.git"
+MODULES = ("compiler/drive/lsp/", "compiler/lsp/")
+UPSTREAM_TESTS = ("compiler/syntax/parse_cascade_tests.blood",
+                  "compiler/drive/lint/scoped_wired_tests.blood")
+
+VERSION = "0.0.19"
+ARCHIVES = {
+    ("Darwin", "arm64"): ("macos-arm64", "7cbb55dae59d7224e2d1fb1c6a204a4d360105c258f7a8a0e463637ced922128"),
+    ("Linux", "x86_64"): ("linux-x86_64", "1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8"),
+    ("Linux", "aarch64"): ("linux-arm64", "248d179c4d42c238a05ab8508b5de2c9ee32782290532274e8056393e46d1e90"),
+}
+
+
+def seed():
+    """Use an installed compiler or cache the verified upstream release locally."""
+    installed = shutil.which("blood")
+    if installed and subprocess.check_output([installed, "--version"], text=True).startswith(
+            f"blood {VERSION} "):
+        return Path(installed).absolute()
+    target = ARCHIVES.get((platform.system(), platform.machine()))
+    if not target:
+        sys.exit(f"Install Blood {VERSION} with its standard library on PATH.")
+    name, digest = target
+    folder = ROOT / "local" / f"blood-{VERSION}-{name}"
+    compiler = folder / "blood"
+    if not folder.exists():
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        url = f"https://github.com/anomalyco/blood/releases/download/v{VERSION}/{folder.name}.tar.gz"
+        print(f"Fetching {url}", file=sys.stderr)
+        with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
+            archive = Path(tmp) / "seed.tar.gz"
+            subprocess.run(["curl", "-fsSL", "--retry", "2", "--proto", "=https",
+                            "--proto-redir", "=https", "-o", archive, url], check=True)
+            checksum = hashlib.sha256()
+            with archive.open("rb") as f:
+                for block in iter(lambda: f.read(1024 * 1024), b""):
+                    checksum.update(block)
+            if checksum.hexdigest() != digest:
+                sys.exit("Blood download checksum mismatch. Discarded the archive.")
+            unpacked = Path(tmp) / "toolchain"
+            unpacked.mkdir()
+            subprocess.run(["tar", "-xzf", archive, "-C", unpacked], check=True)
+            unpacked.rename(folder)
+    if not compiler.is_file() or not (folder / "std-store/sysroot.k2").is_file():
+        sys.exit(f"Incomplete toolchain. Move {folder} aside and retry.")
+    return compiler
+
+
+def git(directory, *args):
+    return subprocess.check_output(["git", "-C", directory, *args], text=True).rstrip("\n")
+
+
+def checkout(directory, revision):
+    # Publish a complete checkout only after Git has verified the pinned commit.
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=directory.parent) as tmp:
+        repo = Path(tmp) / "blood"
+        repo.mkdir()
+        git(repo, "init", "-q")
+        git(repo, "fetch", "-q", "--depth=1", UPSTREAM, revision)
+        git(repo, "checkout", "-q", "--detach", revision)
+        (repo / ".git/blood-analyzer-tree").write_text(git(repo, "write-tree"))
+        repo.rename(directory)
+
+
+def prepare(directory):
+    revision = (SOURCE / "upstream").read_text().strip()
+    if not re.fullmatch("[0-9a-f]{40}", revision):
+        sys.exit("Expected a full Blood commit in server/upstream.")
+    if not directory.exists():
+        checkout(directory, revision)
+
+    # The index records our previous input. Refuse to overwrite manual edits,
+    # including staged work and new source files in the generated checkout.
+    marker = directory / ".git/blood-analyzer-tree"
+    if (not marker.is_file() or git(directory, "rev-parse", "HEAD") != revision
+            or git(directory, "write-tree") != marker.read_text()
+            or git(directory, "diff", "--name-only")
+            or git(directory, "ls-files", "--others", "--exclude-standard")):
+        sys.exit(f"Unexpected checkout or edits in {directory}. Preserve your work and "
+                 "move that directory aside, then retry. Edit server/compiler/ here.")
+
+    sources = {p.relative_to(SOURCE).as_posix(): p
+               for p in (SOURCE / "compiler").rglob("*.blood")}
+    for module in MODULES:
+        if not any(name.startswith(module) for name in sources):
+            sys.exit(f"Missing LSP sources in server/{module}")
+
+    # Both LSP directories are complete. Elsewhere only individual files
+    # override upstream. Dropping an override restores the upstream version.
+    previous = set(git(directory, "diff", "--cached", "--no-renames",
+                       "--name-only", "--", "compiler").splitlines())
+    dropped = [name for name in previous - sources.keys()
+               if not name.startswith(MODULES)]
+    if dropped:
+        git(directory, "restore", "--source=HEAD", "--staged", "--worktree", "--", *dropped)
+    for name in git(directory, "ls-files", "--", *MODULES).splitlines():
+        if name.endswith(".blood") and name not in sources:
+            (directory / name).unlink()
+    for name, source in sources.items():
+        destination = directory / name
+        if not destination.exists() or destination.read_bytes() != source.read_bytes():
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)
+    git(directory, "add", "-A", "--", "compiler")
+    tree = git(directory, "write-tree")
+    marker.write_text(tree)
+    print(f"Blood source tree {tree} in {directory}", flush=True)
+    return sorted(name for name in sources if not name.startswith(MODULES))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["prepare", "test", "check", "lint", "seed"])
+    parser.add_argument("--dir", type=Path, default=ROOT / "local/blood")
+    parser.add_argument("-k", metavar="PATTERN", help="run matching tests only")
+    args = parser.parse_args()
+    if args.k and args.command != "test":
+        parser.error("-k is only valid for test")
+    if args.command == "seed":
+        print(seed())
+        return
+    directory = args.dir.resolve()
+    support = prepare(directory)
+    if args.command == "prepare":
+        return
+    if args.command == "test":
+        paths = [*MODULES, *UPSTREAM_TESTS]
+        paths.extend(path for path in support if path.endswith("_tests.blood") and path not in paths)
+    else:
+        paths = [*MODULES, *support]
+    options = ["-k", args.k] if args.k else []
+    sys.exit(subprocess.call([seed(), args.command, *options, *paths], cwd=directory))
+
+
+if __name__ == "__main__":
+    main()
