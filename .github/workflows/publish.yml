@@ -1,5 +1,9 @@
 name: Publish editor package
 on:
+  workflow_run:
+    workflows: [Follow Blood releases]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       store:
@@ -9,10 +13,42 @@ on:
         options: [marketplace, open-vsx]
 permissions:
   contents: read
+concurrency:
+  group: publish-blood-analyzer
+  cancel-in-progress: false
 jobs:
+  select:
+    if: >-
+      github.repository == 'sharifhsn/blood-analyzer' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository))
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    outputs:
+      publish: ${{ steps.gate.outputs.publish }}
+    steps:
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM_RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$FROM_RUN" ]]; then
+            published=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FROM_RUN/jobs" --jq '[.jobs[] | select(.name == "release" and .conclusion == "success")] | length')
+            [[ "$published" == 1 ]] || exit 0
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
   publish:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    needs: select
+    if: needs.select.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: blood-marketplace
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -21,24 +57,22 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Fetch the released VSIX and verify it
+      - name: Verify the public release and the package identity
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           version=$(node -p 'require("./vscode/package.json").version')
           file="blood-analyzer-$version.vsix"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "v$version"
           gh release download "v$version" -p "$file" -p SHA256SUMS
           awk -v name="$file" '$2 == name' SHA256SUMS | sha256sum --check -
+          unzip -p "$file" extension/package.json | jq -e --arg v "$version" '.publisher=="sharifhsn" and .name=="blood-analyzer" and .version==$v'
           echo "VSIX=$file" >> "$GITHUB_ENV"
           npm ci --prefix vscode --ignore-scripts
       - name: VS Code Marketplace
-        if: inputs.store == 'marketplace'
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: |
-          test -n "$VSCE_PAT"
-          vscode/node_modules/.bin/vsce publish --packagePath "$VSIX"
+        if: github.event_name == 'workflow_run' || inputs.store == 'marketplace'
+        run: vscode/node_modules/.bin/vsce publish --oidc --packagePath "$VSIX" --skip-duplicate
       - name: Open VSX
         if: inputs.store == 'open-vsx'
         env:

@@ -29,7 +29,7 @@ Run the packager with **both** platforms present. It writes the two archives, pi
 - In a disposable VS Code profile, install the packaged VSIX and try [the inbox example](../examples/inbox). The [host test](../scripts/verify-host.cjs) uses a fresh `blood new demo` project and edits its unsaved buffer.
 - Build and test the [Zed adapter](../CONTRIBUTING.md#zed). Package the tracked contents of `zed/` with `extension.toml` at the root of the extracted folder.
 - Include the VSIX, Zed source archive, installer, both native archives and `SHA256SUMS` in the GitHub release. Check a fresh installation from the public URLs.
-- The [manual publishing workflow](../.github/workflows/publish.yml) retrieves the released VSIX and verifies it against `SHA256SUMS`. Keep publishing credentials in the store’s authorized secret storage. Pull request checks need no publisher credentials.
+- The [publishing workflow](../.github/workflows/publish.yml) verifies the released VSIX against `SHA256SUMS` and checks its publisher, name and version. VS Code uses Trusted Publishing from the main-only `blood-marketplace` environment. Open VSX is manual and requires `OVSX_PAT`. Pull requests have no publishing privileges.
 
 ## Following upstream
 
@@ -37,6 +37,6 @@ Run the packager with **both** platforms present. It writes the two archives, pi
 
 The detector pins the commit and SHA-256 digests. Each runner applies the same three-way update to tracked compiler overrides. A conflict, changed release digest, failed test or concurrent change to main stops publication. Resolve any conflicts in the tracked source and update the compiler pins before retrying. Do not change the packaged version by hand to silence a failed run.
 
-On success, the workflow builds both native archives and regenerates the editor and installer hashes. The publish job checks out the same revision, verifies the source trees and packages, and pushes one commit and tag together. It creates a GitHub release from those assets. The separate editor publishing workflow needs authorization from each store.
+On success, the workflow builds both native archives and regenerates the editor and installer hashes. The publish job checks out the same revision, verifies the source trees and packages, and pushes one commit and tag together. It creates a GitHub release from those assets. A successful release job triggers VS Code publication. A dry run or a check with no new release skips it.
 
 The [pinned-project regression](../scripts/test-pinned.py) launches the real server with a toolchain pin and checks completion, references and ownership. For another toolchain version, the project pin still takes precedence. The server reports a handoff to stderr so a client can distinguish stock Blood from the enhanced server.
