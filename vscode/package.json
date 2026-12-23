@@ -110,6 +110,7 @@
     }
   },
   "scripts": {
+    "test": "node ../tests/footprints.test.cjs",
     "build": "esbuild extension.cjs --bundle --platform=node --target=node20 --external:vscode --minify --outfile=dist/extension.cjs",
     "package": "npm run build && vsce package --no-dependencies"
   },

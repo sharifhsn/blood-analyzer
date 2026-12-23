@@ -1,0 +1,41 @@
+name: Editors
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  vscode:
+    name: VS Code
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: vscode
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm test
+      - run: npm ci
+      - run: npm run package
+  zed:
+    name: Zed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: zed
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup target add wasm32-wasip2
+      - run: cargo fmt --check
+      - run: cargo clippy --lib --locked --target wasm32-wasip2 -- -D warnings
+      - run: cargo build --release --locked --target wasm32-wasip2

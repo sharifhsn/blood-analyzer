@@ -1,0 +1,52 @@
+name: Bug report
+description: Show what happened in the editor and how to reproduce it.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please use a small, shareable example. Remove personal paths, tokens and private project details.
+        For a security concern, [report privately](https://github.com/sharifhsn/blood-analyzer/security/advisories/new).
+  - type: dropdown
+    id: client
+    attributes:
+      label: Where did you see this?
+      options:
+        - VS Code
+        - Zed
+        - Another LSP client
+        - Terminal or build scripts
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Versions and platform
+      description: Include Blood Analyzer, the editor, OS and CPU. Mention any custom server path.
+      placeholder: Blood Analyzer 0.1.0, VS Code 1.151, macOS arm64, automatic download
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Smallest Blood example
+      description: Put $0 at the cursor. Leave the code unfinished if the problem appears while typing.
+      render: text
+      placeholder: |
+        namespace demo
+        pub fn greet() -> str { "hello" }
+        pub fn caller() -> str { gre$0et() }
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Which folder did you open, what did you type, and was the file saved?
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+      description: Include the relevant error or diagnostic if there is one.
+    validations:
+      required: true

@@ -21,3 +21,4 @@ BLOOD_STD_STORE=0 "$target/server/blood" build --std-store "$target/server/std-s
 cp "$root/scripts/blood-analyzer" "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$root/UNICODE-LICENSE.txt" "$target/server/"
 BLOOD_SEED="$seed" BLOOD_LSP="$target/server/blood" python3 "$root/scripts/protocol.py"
 python3 "$root/scripts/ownership.py" "$target/server/blood"
+python3 "$root/scripts/test-hover.py" --server "$target/server/blood"

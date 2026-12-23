@@ -1,0 +1,9 @@
+namespace demo
+
+pub fn bo$0unded(n: u64) -> u64 requires n < 100 { n + 1 }
+===
+```blood
+pub fn bounded(n: u64) -> u64 requires n < 100
+```
+
+**May read** `n`

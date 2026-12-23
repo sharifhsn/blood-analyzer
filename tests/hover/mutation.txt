@@ -1,0 +1,15 @@
+namespace demo
+
+pub struct Inbox { pub messages: Vec<str>, pub reads: u64 }
+
+pub fn ma$0rk(mut inbox: Inbox) {
+    inbox.reads += 1
+}
+===
+```blood
+pub fn mark(mut inbox: Inbox)
+```
+
+**May read** `inbox.reads`
+
+**May change** `inbox.reads`

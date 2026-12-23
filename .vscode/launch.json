@@ -1,0 +1,19 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Blood Analyzer in VS Code",
+      "type": "extensionHost",
+      "request": "launch",
+      "runtimeExecutable": "${execPath}",
+      "preLaunchTask": "Build Blood Analyzer",
+      "args": [
+        "--extensionDevelopmentPath=${workspaceFolder}/vscode",
+        "--user-data-dir=${workspaceFolder}/local/vscode-data",
+        "--extensions-dir=${workspaceFolder}/local/vscode-extensions",
+        "${workspaceFolder}/examples/inbox",
+        "${workspaceFolder}/examples/inbox/main.blood"
+      ]
+    }
+  ]
+}

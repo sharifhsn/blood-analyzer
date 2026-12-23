@@ -1,7 +1,5 @@
 // Optional compact annotations. Only read the active Blood server's hover,
 // never a workspace-wide set of hover providers or arbitrary Markdown links.
-const vscode = require('vscode')
-
 function summarize(text) {
   const sig = text.match(/^`{3,}blood\n([\s\S]+?)\n`{3,}/)
   if (!sig || !/\bfn\s/.test(sig[1])) return []
@@ -21,6 +19,7 @@ function summarize(text) {
 }
 
 function register(client, folder) {
+  const vscode = require('vscode')
   return vscode.languages.registerInlayHintsProvider({
     scheme:'file',language:'blood',pattern:new vscode.RelativePattern(folder,'**/*.blood')
   }, {

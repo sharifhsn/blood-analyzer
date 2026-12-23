@@ -2,6 +2,7 @@
 """Assemble the pinned Blood checkout and run focused native LSP tests."""
 import argparse
 import hashlib
+import os
 import platform
 from pathlib import Path
 import re
@@ -123,9 +124,35 @@ def prepare(directory):
     return sorted(name for name in sources if not name.startswith(MODULES))
 
 
+def dev(directory):
+    """Rebuild the working copy and test the resulting server over stdio."""
+    out = ROOT / "local/dev"
+    out.mkdir(parents=True, exist_ok=True)
+    compiler = out / "blood"
+    store = out / "std-store"
+    pin = out / "upstream"
+    revision = (SOURCE / "upstream").read_text().strip()
+    if store.exists() and (not pin.is_file() or pin.read_text() != revision):
+        sys.exit(f"Upstream changed. Move {out} aside and rerun the build.")
+
+    subprocess.run([seed(), "build", "--dev", "blood.drive.main", "-o", compiler],
+                   cwd=directory, check=True)
+    if not (store / "sysroot.k2").is_file():
+        # Do not leave an incomplete standard library where editors can find it.
+        with tempfile.TemporaryDirectory(dir=out) as tmp:
+            staged = Path(tmp) / "std-store"
+            subprocess.run([compiler, "build", "--std-store", staged], cwd=directory,
+                           env=dict(os.environ, BLOOD_STD_STORE="0"), check=True)
+            pin.write_text(revision)
+            staged.rename(store)
+    print(f"Development compiler: {compiler}", flush=True)
+    subprocess.run([sys.executable, ROOT / "scripts/test-hover.py", "--server", compiler],
+                   env=dict(os.environ, BLOOD_STD_STORE=str(store)), check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["prepare", "test", "check", "lint", "seed"])
+    parser.add_argument("command", choices=["prepare", "test", "check", "lint", "seed", "dev"])
     parser.add_argument("--dir", type=Path, default=ROOT / "local/blood")
     parser.add_argument("-k", metavar="PATTERN", help="run matching tests only")
     args = parser.parse_args()
@@ -137,6 +164,9 @@ def main():
     directory = args.dir.resolve()
     support = prepare(directory)
     if args.command == "prepare":
+        return
+    if args.command == "dev":
+        dev(directory)
         return
     if args.command == "test":
         paths = [*MODULES, *UPSTREAM_TESTS]

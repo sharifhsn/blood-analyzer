@@ -1,0 +1,24 @@
+name: Feature request
+description: Describe a change that would help you write Blood.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do?
+      description: Mention the editor and the step that takes extra work today.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example
+      description: A small Blood example with $0 at the cursor helps us turn a request into a test.
+      render: text
+  - type: textarea
+    id: result
+    attributes:
+      label: What should the editor show or do?
+      description: Describe the result you want and any cases where it should stay quiet.
+    validations:
+      required: true

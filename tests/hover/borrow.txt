@@ -1,0 +1,11 @@
+namespace demo
+
+pub fn bor$0row(s: str) -> view str from { s } { s }
+===
+```blood
+pub fn borrow(s: str) -> view str from { s }
+```
+
+**May read** `s`
+
+**Result may borrow** `s`

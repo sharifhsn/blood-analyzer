@@ -21,3 +21,12 @@ jobs:
         run: python3 scripts/test-server-workflow.py
       - name: Run native LSP tests
         run: scripts/server test
+      - name: Check the example package
+        run: |
+          seed=$(scripts/server seed)
+          cd examples/inbox
+          "$seed" test
+      - name: Build the development server and compare hover snapshots
+        run: scripts/server dev
+      - name: Verify live ownership and contract diagnostics
+        run: python3 scripts/ownership.py local/dev/blood

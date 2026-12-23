@@ -7,3 +7,7 @@ node_modules/
 /zed/extension.wasm
 /zed/grammars/
 __pycache__/
+.blood/
+.blood-db/
+.DS_Store
+*.pyc
