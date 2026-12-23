@@ -1,7 +1,7 @@
 id = "blood-analyzer"
 name = "Blood Analyzer"
 description = "Compiler-backed completion, navigation, ownership and diagnostics for Blood"
-version = "0.1.0"
+version = "0.1.1"
 schema_version = 1
 authors = ["sharifhsn"]
 repository = "https://github.com/sharifhsn/blood-analyzer"

@@ -1,9 +1,9 @@
 #!/bin/sh
 set -eu
-version=0.1.0
+version=0.1.1
 case "$(uname -s)-$(uname -m)" in
-  Darwin-arm64) target=darwin-arm64; hash=98b8058b63bcd98f0013b63864ba1d590cf4375b7f1a88b454b3d5edc98a2039 ;;
-  Linux-x86_64) target=linux-x64; hash=40cde6643399c39f6f0c67a6b68ff140a5a8e7a9056994aaf7d0bf9a65b59b00 ;;
+  Darwin-arm64) target=darwin-arm64; hash=3126fa951a0dc6c47097cb57136e0508805d41dbdd726545e77d7fcd2ffbfa46 ;;
+  Linux-x86_64) target=linux-x64; hash=ce95df619ab0f5cd8315430bf7bdb8c13ca3911e338e6b45383ce9a675caf78a ;;
   *) echo "Supported platforms are Apple Silicon and Linux x86-64." >&2; exit 1 ;;
 esac
 prefix=${XDG_DATA_HOME:-"$HOME/.local/share"}/blood-analyzer
