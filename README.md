@@ -45,7 +45,7 @@ These are possible accesses reported by the compiler. Missing information can al
 - Jump to definitions, types and implementations. Find references and callers across files, and rename symbols with scope checks.
 - Inspect inferred types, call signatures, declared effects and preconditions.
 - Format a file. It corrects indentation and keeps your line breaks.
-- Run a test from the button beside it in VS Code or Zed. VS Code also shows the failure on its line.
+- Run a test from the button beside it in VS Code or Zed. VS Code also shows the failure on its line, and can run just the tests that reach the function you are in.
 - See compiler errors and lint warnings as you type. Quick fixes can add a missing error or service to a signature, write the missing arms of a `match`, or correct a misspelled name.
 
 [Benchmarks and limitations](benchmarks/) · [How a hover works](docs/architecture.md) · [Releases](https://github.com/sharifhsn/blood-analyzer/releases)

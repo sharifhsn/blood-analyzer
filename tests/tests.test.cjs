@@ -1,6 +1,6 @@
 const {test} = require('node:test')
 const assert = require('node:assert/strict')
-const {findTests,outcome,outcomes} = require('../vscode/tests.cjs')
+const {findTests,outcome,outcomes,declarationAt,reached} = require('../vscode/tests.cjs')
 
 test('finds tests with their full names and lines', () => {
   const text = 'namespace demo.mail\n\ntest "greets" {\n}\n  test "costs $$5 \\"now\\"" (seed: u64) {\n}\n// test "no" {\nlet test = 1\n'
@@ -30,4 +30,21 @@ test('explains tests that did not run', () => {
   assert.equal(found.get('demo.a').state, 'passed')
   assert.deepEqual(found.get('demo.b'), {state:'errored',message:'demo.b: does not compile'})
   assert.deepEqual(outcomes(['demo.a'],'','error: no package'), new Map([['demo.a',{state:'errored',message:'error: no package'}]]))
+})
+
+test('names the declaration around a line', () => {
+  const text = 'namespace demo.mail\n\npub struct Tray {\n    n: u64\n}\n\n@inline\npub fn Tray.twice(t: Tray) -> u64 {\n    if t.n > 0 {\n        t.n\n    }\n}\n\ntest "a" {\n    b()\n}\nimpl std.Show for Tray {\n    fn show(t: Tray) {}\n}\n@cold fn f() {}\n'
+  const at = line => declarationAt(text,line)
+  assert.equal(at(3), 'demo.mail.Tray')
+  assert.equal(at(9), 'demo.mail.Tray.twice')
+  assert.equal(at(11), 'demo.mail.Tray.twice')
+  assert.equal(at(19), 'demo.mail.f')
+  assert.deepEqual([at(0),at(12),at(14),at(17)], [undefined,undefined,undefined,undefined])
+})
+
+test('reads which tests reach a function', () => {
+  assert.deepEqual([...reached(JSON.stringify({choices:[seen('Complete')],refusals:[]}),'').results.keys()], ['demo.a'])
+  assert.deepEqual(reached(JSON.stringify({choices:[],refusals:[{name:'',why:'no matching tests'}]}),''), {results:new Map()})
+  assert.match(reached(JSON.stringify({choices:[],refusals:[{name:'demo.f',why:'unknown test target'}]}),'').problem, /does not know this name/)
+  assert.equal(reached(JSON.stringify({choices:[],refusals:[{name:'request',why:'[load] rejected syntax_error: no\n --> x'}]}),'').problem, '[load] rejected syntax_error: no')
 })

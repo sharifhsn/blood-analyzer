@@ -98,6 +98,11 @@
         "command": "bloodAnalyzer.inspect",
         "title": "Inspect Function",
         "category": "Blood Analyzer"
+      },
+      {
+        "command": "bloodAnalyzer.testReaching",
+        "title": "Run Tests That Reach This Function",
+        "category": "Blood Analyzer"
       }
     ],
     "menus": {
@@ -106,6 +111,11 @@
           "command": "bloodAnalyzer.inspect",
           "when": "editorLangId == blood",
           "group": "navigation@6"
+        },
+        {
+          "command": "bloodAnalyzer.testReaching",
+          "when": "editorLangId == blood",
+          "group": "navigation@7"
         }
       ]
     }

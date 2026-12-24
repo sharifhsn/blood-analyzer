@@ -18,6 +18,20 @@ function findTests(text) {
   return tests
 }
 
+// The function or type around `line`, by its full name. Methods inside an `impl` have none of their own.
+function declarationAt(text, line) {
+  const lines = text.split(/\r?\n/)
+  for (let at = Math.min(line,lines.length-1); at>=0; at--) {
+    // Only a declaration starts at the left edge. A closing brace ends the one above.
+    if (at<line && /^\}/.test(lines[at])) return
+    const match = lines[at].match(/^(?:@\w[\w.]*(?:\([^)]*\))?\s+)*(?:(?:pub|priv|linear|extern|unsafe)\s+)*(\w+)\s+([\w.]+)/)
+    if (!match || /^\s/.test(lines[at])) continue
+    if (!['fn','struct','enum'].includes(match[1])) return
+    const namespace = text.match(/^\s*namespace\s+([\w.]+)/m)?.[1]
+    return (namespace?namespace+'.':'')+match[2]
+  }
+}
+
 // What one entry of the report says about its test.
 function outcome(choice) {
   if (!choice) return {state:'errored', message:'Blood did not run this test. Check the file for errors.'}
@@ -53,6 +67,17 @@ function outcomes(names, stdout, stderr) {
     if (!choices.has(name) && refused) result.message = refused
     return [name,result]
   }))
+}
+
+// The outcome of every test that reaches a function, or why Blood ran none.
+function reached(stdout, stderr) {
+  let report
+  try { report = JSON.parse(stdout) } catch { return {results:new Map(), problem:stderr.trim() || 'Blood printed no test report.'} }
+  const results = new Map((report.choices||[]).map(c => [c.name,outcome(c)]))
+  const why = (report.refusals||[]).map(r => r.why).filter(w => w!=='no matching tests')
+  if (results.size || !why.length) return {results}
+  if (why.every(w => w==='unknown test target')) return {results, problem:'Blood does not know this name yet. Save the file and check it for errors.'}
+  return {results, problem:why[0].split('\n')[0]}
 }
 
 function runBlood(command, args, options, token) {
@@ -99,6 +124,42 @@ function register({projectFor, server, environment}) {
   controller.resolveHandler = item => item ? undefined : scan()
   controller.refreshHandler = scan
 
+  const show = (run, item, result) => {
+    if (result.output) run.appendOutput(result.output.replace(/\r?\n/g,'\r\n')+'\r\n',undefined,item)
+    if (result.state==='passed') return run.passed(item)
+    const message = new vscode.TestMessage(result.message)
+    const same = result.file && item.uri.fsPath.endsWith(path.sep+path.normalize(result.file))
+    message.location = new vscode.Location(item.uri,same ? new vscode.Position(result.line,0) : item.range.start)
+    run[result.state](item,message)
+  }
+  // Blood follows calls, so it finds the tests that reach a function through others too.
+  const reach = async () => {
+    const editor = vscode.window.activeTextEditor
+    const cwd = editor?.document.languageId==='blood' && projectFor(editor.document.uri)
+    const name = cwd && declarationAt(editor.document.getText(),editor.selection.active.line)
+    if (!name) return vscode.window.showInformationMessage('Put the cursor in a function, struct or enum first.')
+    if (editor.document.isDirty && !await editor.document.save()) return
+    await vscode.window.withProgress({location:vscode.ProgressLocation.Notification,title:'Running the tests that reach '+name,cancellable:true}, async (_,token) => {
+      const command = await server()
+      const [out,err] = await runBlood(command,['test',name,'--json'],{cwd,env:environment(command)},token)
+      if (token.isCancellationRequested) return
+      const {results,problem} = reached(out,err)
+      if (problem) return void vscode.window.showErrorMessage(problem)
+      if (!results.size) return void vscode.window.showInformationMessage('No test reaches '+name+'.')
+      await scan()
+      const items = []
+      controller.items.forEach(file => { if (projectFor(file.uri)===cwd) file.children.forEach(item => { if (results.has(names.get(item))) items.push(item) }) })
+      const run = controller.createTestRun(new vscode.TestRunRequest(items))
+      for (const item of items) show(run,item,results.get(names.get(item)))
+      run.end()
+      const failed = [...results.values()].filter(r => r.state!=='passed').length
+      const all = results.size===1 ? '1 test reaches ' : results.size+' tests reach '
+      const text = all+name+'. '+(failed ? failed+' failed.' : results.size===1 ? 'It passed.' : 'All passed.')
+      // Not awaited, so the progress message goes away.
+      failed ? void vscode.window.showWarningMessage(text) : void vscode.window.showInformationMessage(text)
+    })
+  }
+
   const run = async (request, token) => {
     const left = new Set((request.exclude||[]).map(i => i.id+i.uri))
     const chosen = []
@@ -132,23 +193,16 @@ function register({projectFor, server, environment}) {
           results = new Map(wanted.map(name => [name,{state:'errored',message:e.message}]))
         }
         if (token.isCancellationRequested) { items.forEach(item => run.skipped(item)); break }
-        for (const item of items) {
-          const result = results.get(names.get(item))
-          if (result.output) run.appendOutput(result.output.replace(/\r?\n/g,'\r\n')+'\r\n',undefined,item)
-          if (result.state==='passed') { run.passed(item); continue }
-          const message = new vscode.TestMessage(result.message)
-          const same = result.file && item.uri.fsPath.endsWith(path.sep+path.normalize(result.file))
-          message.location = new vscode.Location(item.uri,same ? new vscode.Position(result.line,0) : item.range.start)
-          run[result.state](item,message)
-        }
+        for (const item of items) show(run,item,results.get(names.get(item)))
       }
     } finally { run.end() }
   }
   controller.createRunProfile('Run',vscode.TestRunProfileKind.Run,run,true)
   vscode.workspace.textDocuments.forEach(read)
   return vscode.Disposable.from(controller,
+    vscode.commands.registerCommand('bloodAnalyzer.testReaching',() => reach().catch(e => vscode.window.showErrorMessage(e.message))),
     vscode.workspace.onDidOpenTextDocument(read),
     vscode.workspace.onDidChangeTextDocument(e => read(e.document)),
     vscode.workspace.onDidDeleteFiles(e => e.files.forEach(uri => controller.items.delete(uri.toString()))))
 }
-module.exports = {register,findTests,outcome,outcomes}
+module.exports = {register,findTests,outcome,outcomes,declarationAt,reached}
