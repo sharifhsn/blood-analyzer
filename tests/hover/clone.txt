@@ -1,0 +1,7 @@
+namespace demo
+
+pub fn copy(name: str) -> str { name.cl$0one() }
+===
+Copies the value and everything it owns.
+
+Built-in method

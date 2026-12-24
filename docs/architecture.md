@@ -16,7 +16,8 @@ Open [the inbox example](../examples/inbox/main.blood) and hover `mark`. Then re
 | Symptom | Start with | Check |
 | --- | --- | --- |
 | Wrong range after an emoji | [Position conversion](../server/compiler/lsp/text.blood) | [Encoding tests](../server/compiler/lsp/lsp_tests.blood) |
-| Suggestions disappear after a dot | [Completion](../server/compiler/drive/lsp/completion.blood) and [recovery](../server/compiler/drive/lsp/recovery.blood) | [Backend tests](../server/compiler/drive/lsp/lsp_tests.blood) |
+| Suggestions disappear after a dot | [Completion](../server/compiler/drive/lsp/completion.blood) and [recovery](../server/compiler/drive/lsp/recovery.blood) | [Backend tests](../server/compiler/drive/lsp/lsp_tests.blood) and [test-completion.py](../scripts/test-completion.py) |
+| No hover on a field, variant or method | [Fields](../server/compiler/drive/lsp/fields.blood) | [Hover fixtures](../tests/hover) with [test-hover.py](../scripts/test-hover.py) |
 | A reference points at a shadowed local | [References](../server/compiler/drive/lsp/references.blood) and [locals](../server/compiler/drive/lsp/locals.blood) | [Protocol checks](../scripts/protocol.py) |
 | A warning survives an edit | [Lint](../server/compiler/drive/lsp/lint.blood) and [actions](../server/compiler/drive/lsp/actions.blood) | [VS Code host test](../scripts/verify-host.cjs) |
 | Hover is right, inline hint is wrong | [VS Code summaries](../vscode/footprints.cjs) | [Hint tests](../tests/footprints.test.cjs) |

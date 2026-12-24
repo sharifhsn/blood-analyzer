@@ -1,0 +1,11 @@
+namespace demo
+
+pub fn first(xs: Vec<u64>) -> u64 {
+    if xs.get_cloned(0) is .So$0me(x) { x } else { 0 }
+}
+===
+```blood
+Some { value: T }
+```
+
+Variant · `Option`

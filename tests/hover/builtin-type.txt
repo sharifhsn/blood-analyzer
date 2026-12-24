@@ -1,0 +1,9 @@
+namespace demo
+
+pub fn first(count: u$064) -> u64 { count }
+===
+```blood
+u64
+```
+
+Built-in type
