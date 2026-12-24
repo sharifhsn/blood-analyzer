@@ -127,4 +127,15 @@ The extension runs `blood-analyzer` if your login shell finds it on `PATH`. If n
 | Rename | `F2` | `F2` |
 | Show quick fixes | `Ctrl+.` | `Cmd+.` |
 
+To apply every fix that has only one right answer when you save, add to `settings.json`:
+
+```json
+"languages": {
+  "Blood": {
+    "formatter": { "code_action": "source.fixAll.blood" },
+    "format_on_save": "on"
+  }
+}
+```
+
 Click the arrow beside a `test` to run it. This needs [Blood](https://github.com/anomalyco/blood) itself, with `blood` on your `PATH`. A test whose title contains `$` or a backslash has no arrow.
