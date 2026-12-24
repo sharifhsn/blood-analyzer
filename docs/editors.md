@@ -1,6 +1,6 @@
-# Neovim and Helix
+# Neovim, Helix and Zed
 
-Install the [standalone server](../README.md#standalone) first. Check that `blood-analyzer --version` works in your terminal. If it doesn't, add `~/.local/bin` to `PATH` or use the full path below.
+For Neovim and Helix, install the [standalone server](../README.md#standalone) first. Check that `blood-analyzer --version` works in your terminal. If it doesn't, add `~/.local/bin` to `PATH` or use the full path below.
 
 ## Neovim
 
@@ -84,3 +84,19 @@ hx --grammar build
 mkdir -p ~/.config/helix/runtime/queries/blood
 curl -fsSL -o ~/.config/helix/runtime/queries/blood/highlights.scm https://raw.githubusercontent.com/sharifhsn/blood-analyzer/v0.1.2/zed/languages/blood/highlights.scm
 ```
+
+## Zed
+
+Tested with 1.33.0. [Install the extension](../README.md#zed), then open a Blood project.
+
+The extension runs `blood-analyzer` if your login shell finds it on `PATH`. If not, it downloads the server that matches the extension's own version, so update the extension to get a newer server.
+
+| To | Press on Linux | Press on a Mac |
+| --- | --- | --- |
+| Show a hover | `Ctrl+K` `Ctrl+I` | `Cmd+K` `Cmd+I` |
+| Go to the definition | `F12` | `F12` |
+| Go to the type definition | `Ctrl+F12` | `Cmd+F12` |
+| List implementations | `Shift+F12` | `Shift+F12` |
+| List references | `Alt+Shift+F12` | `Alt+Shift+F12` |
+| Rename | `F2` | `F2` |
+| Show quick fixes | `Ctrl+.` | `Cmd+.` |

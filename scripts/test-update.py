@@ -60,6 +60,12 @@ class Update(unittest.TestCase):
             with self.assertRaises(ValueError):
                 plan(package, manifest, 'a' * 40, changelog)
 
+    def test_highlighting_link_follows_the_release(self):
+        link = 'https://raw.githubusercontent.com/sharifhsn/blood-analyzer/v{}/zed/languages/blood/highlights.scm'
+        self.assertEqual(update['highlight_link'](link.format('0.1.2'), '0.2.0'), link.format('0.2.0'))
+        with self.assertRaises(ValueError):
+            update['highlight_link']('no link', '0.2.0')
+
 
 if __name__ == '__main__':
     unittest.main()

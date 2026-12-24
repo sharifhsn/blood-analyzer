@@ -138,6 +138,14 @@ def replace(file, old, new, count=-1):
     path.write_text(text.replace(old, new, count))
 
 
+def highlight_link(text, release):
+    # Helix users download the highlighting rules from a release, so point at the newest one.
+    updated, found = re.subn(r"(/sharifhsn/blood-analyzer/)v[0-9.]+(/zed/languages/)", rf"\g<1>v{release}\g<2>", text)
+    if not found:
+        raise ValueError("The highlighting link is missing from docs/editors.md")
+    return updated
+
+
 def candidate(plan, package):
     validate(plan)
     upstream = ROOT / "server/upstream"
@@ -178,6 +186,8 @@ def candidate(plan, package):
         text = text.replace(f"Blood {package['bloodVersion']}", f"Blood {compiler}")
         text = re.sub(r"(\[Upstream base\]\(https://github.com/anomalyco/blood/tree/)[0-9a-f]{40}", r"\g<1>" + revision, text)
         path.write_text(text)
+    editors = ROOT / "docs/editors.md"
+    editors.write_text(highlight_link(editors.read_text(), release))
     print(f"Blood Analyzer {release} for Blood {compiler}")
 
 

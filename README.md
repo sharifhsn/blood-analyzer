@@ -89,7 +89,7 @@ Unpack the [Zed extension source](https://github.com/sharifhsn/blood-analyzer/re
 
 ### Neovim and Helix
 
-Install the standalone server, then add the [Neovim or Helix config](docs/editors.md).
+Install the standalone server, then add the [Neovim or Helix config](docs/editors.md). The same page lists the keys for Zed.
 
 ### Standalone
 
