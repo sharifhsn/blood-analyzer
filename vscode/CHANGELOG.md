@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Hover describes struct fields, enum variants, and types in signatures.
+- Go to Definition works on fields and variants, and on a declaration's own name.
+
 ## 0.1.2
 
 Updated the native server and standard library to Blood 0.0.21.
