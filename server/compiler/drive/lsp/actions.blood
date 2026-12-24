@@ -69,6 +69,61 @@ priv fn lsp_text_fixes(
     out
 }
 
+/// Whether a fix has one right answer, so every one in a file can be applied without looking at each.
+priv fn lsp_is_certain(title: str) -> bool {
+    match title { "Remove mut from let" | "Remove redundant copy" | "Pass as mut" | "Remove mut" | "Remove move" => true, _ => false }
+}
+
+/// Whether an error of this kind can have a certain fix. Most cannot, so this comes first.
+priv fn lsp_may_be_certain(code: str) -> bool {
+    match code { "old_syntax" | "convention_mismatch" | "redundant_self_copy" | "needless_clone" => true, _ => false }
+}
+
+/// Every certain fix in the file, or only those called `title`.
+priv fn lsp_certain_fixes(be: LspBackend, doc: blood.lsp.OpenDoc, items: [blood.lsp.Diagnostic], title: str) -> Vec<blood.lsp.CodeAction> {
+    let out: Vec<blood.lsp.CodeAction> = []
+    for diag in items {
+        if !lsp_may_be_certain(diag.code ?? continue) { continue }
+        let found = lsp_call_fixes(doc, diag, be.encoding)
+        if lsp_quick_fix(be, doc, diag) is .Some(action) { found.push(action) }
+        for action in found {
+            if lsp_is_certain(action.title) && (title == "" || action.title == title) { out.push(action.clone()) }
+        }
+    }
+    out
+}
+
+/// One action that makes the edits of all of `fixes`. A fix that touches an earlier one is left for
+/// the next round.
+priv fn lsp_join_fixes(
+    doc: blood.lsp.OpenDoc, fixes: Vec<blood.lsp.CodeAction>, title: str, kind: str, enc: blood.lsp.PositionEncoding,
+) -> blood.lsp.CodeAction {
+    let edits: Vec<blood.lsp.TextEdit> = []
+    let spans: Vec<blood.lsp.ByteSpan> = []
+    let diagnostics: Vec<blood.lsp.Diagnostic> = []
+    for fix in fixes {
+        for edit in fix.edit.changes.get_cloned_str(doc.uri) ?? [] {
+            let at = blood.lsp.range_to_span(doc.index, doc.text, edit.range, enc)
+            let clash = for s in spans { if at.lo <= s.hi && s.lo <= at.hi { break true } } else { false }
+            if clash { continue }
+            spans.push(at)
+            edits.push(edit.clone())
+            for d in fix.diagnostics { diagnostics.push(d.clone()) }
+        }
+    }
+    let changes = Map.new<str, Vec<blood.lsp.TextEdit>>()
+    changes.insert(doc.uri.clone(), edits)
+    blood.lsp.CodeAction { title: title.clone(), kind: kind.clone(), diagnostics, edit: blood.lsp.WorkspaceEdit { changes } }
+}
+
+/// Fix All, which editors can also run on save.
+priv fn lsp_fix_all(be: LspBackend, doc: blood.lsp.OpenDoc) -> Vec<blood.lsp.CodeAction> {
+    let items = be.diagnostics.get_view_str(doc.uri) ?? return []
+    let fixes = lsp_certain_fixes(be, doc, items.view_of(), "")
+    if fixes.is_empty() { return [] }
+    [lsp_join_fixes(doc, fixes, "Fix all in this file", blood.lsp.FIX_ALL_KIND, be.encoding)]
+}
+
 priv fn lsp_actions(be: LspBackend, doc: blood.lsp.OpenDoc, range: blood.lsp.Range) -> Vec<blood.lsp.CodeAction> {
     let items = be.diagnostics.get_view_str(doc.uri) ?? return []
     let out: Vec<blood.lsp.CodeAction> = []
@@ -77,6 +132,14 @@ priv fn lsp_actions(be: LspBackend, doc: blood.lsp.OpenDoc, range: blood.lsp.Ran
             blood.lsp.compare_positions(diag.range.end, range.start) is .Less { continue }
         if lsp_quick_fix(be, doc, diag) is .Some(action) { out.push(action) }
         for action in lsp_text_fixes(be.defs, doc, diag, be.encoding) { out.push(action.clone()) }
+    }
+    let offered: Vec<str> = []
+    for action in out {
+        if lsp_is_certain(action.title) && !offered.contains(action.title) { offered.push(action.title.clone()) }
+    }
+    for title in offered {
+        let same = lsp_certain_fixes(be, doc, items.view_of(), title)
+        if same.len() > 1 { out.push(lsp_join_fixes(doc, same, "$title everywhere in this file", "quickfix", be.encoding)) }
     }
     out
 }
@@ -116,5 +179,6 @@ priv fn lsp_editor_query(
         .Rename { position, new_name } => lsp_rename(be, doc, doc.index.position_to_offset(doc.text, position, enc), new_name)
         .Tokens { range } => .Tokens(lsp_semantic_tokens(be, doc, range))
         .Actions { range } => .Actions(lsp_actions(be, doc, range))
+        .FixAll => .Actions(lsp_fix_all(be, doc))
     }
 }

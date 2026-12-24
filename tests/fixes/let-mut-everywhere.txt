@@ -1,0 +1,19 @@
+namespace demo
+
+pub fn run() -> u64 {
+    let $0mut a: u64 = 1
+    let mut b: u64 = 2
+    a += b
+    b += a
+    b
+}
+=== Remove mut from let everywhere in this file
+namespace demo
+
+pub fn run() -> u64 {
+    let a: u64 = 1
+    let b: u64 = 2
+    a += b
+    b += a
+    b
+}

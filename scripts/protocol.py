@@ -396,6 +396,9 @@ pub fn exercise(p: Point) -> u64 {
         obsolete=code.replace('let total','let mut total')
         change(16,obsolete)
         at=obsolete.index('mut total')
+        actions=fixes(obsolete,0,1,'source.fixAll')
+        assert [a['kind'] for a in actions]==['source.fixAll.blood'],actions
+        assert 'let mut' not in apply(obsolete,actions[0]['edit']['changes'][file.as_uri()])
         actions=fixes(obsolete,at,at+3)
         assert len(actions)==1 and apply(obsolete,actions[0]['edit']['changes'][file.as_uri()])==code,(actions,published[-1:])
         change(17,code)

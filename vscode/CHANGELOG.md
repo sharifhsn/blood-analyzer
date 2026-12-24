@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Run tests from the button beside each `test`, or from the Testing view. A failure shows on the line where it happened.
+- Fix a mistake everywhere in a file at once, such as every old `let mut` or every missing `mut` at a call. The Fix All command applies every fix that has only one right answer, and `"editor.codeActionsOnSave": { "source.fixAll.blood": "explicit" }` does it when you save.
 - Hover describes struct fields, enum variants, trait and `impl` methods, error types, and standard library and built-in types.
 - Go to Definition works on fields, variants and methods, and on a declaration's own name.
 - Go to Type Definition leads from a value, field or call to its type. Go to Implementations lists the `impl` blocks of a trait, a trait method or a type.

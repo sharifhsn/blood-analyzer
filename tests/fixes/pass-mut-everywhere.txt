@@ -1,0 +1,25 @@
+namespace demo
+
+pub struct Tray { pub n: u64, pub label: str }
+
+pub fn fill(mut t: Tray) { t.n += 1 }
+
+pub fn run() -> u64 {
+    let t = Tray { n: 1, label: "tea" }
+    fill($0t)
+    fill(t)
+    t.n
+}
+=== Pass as mut everywhere in this file
+namespace demo
+
+pub struct Tray { pub n: u64, pub label: str }
+
+pub fn fill(mut t: Tray) { t.n += 1 }
+
+pub fn run() -> u64 {
+    let t = Tray { n: 1, label: "tea" }
+    fill(mut t)
+    fill(mut t)
+    t.n
+}

@@ -114,6 +114,11 @@ priv fn lsp_name_fixes(doc: blood.lsp.OpenDoc, diag: blood.lsp.Diagnostic, enc: 
     let span = blood.lsp.range_to_span(doc.index, doc.text, diag.range, enc)
     let ts = blood.parse_lex(doc.text) ?? return []
     if code == "unbound_name" && lsp_unbound_span(doc.text, span, diag.message) is .Some(at) {
+        // `let mut a` is refused, so `a` is unknown until that is fixed.
+        for i in 2..ts.len() {
+            if ts[i].span.lo.to_u64() >= at.lo { break }
+            if ts[i - 2].text == "let" && ts[i - 1].text == "mut" && ts[i].text == doc.text[at.lo..at.hi] { return [] }
+        }
         // The compiler only suggests declarations, never the variables in scope.
         if lsp_near_local(ts, doc.text[at.lo..at.hi].clone(), at.lo) is .Some(name) {
             return [lsp_one_fix(doc, diag, "Change to $name", at, name, enc)]

@@ -3501,6 +3501,32 @@ test "lsp_backend: arguments and struct literals have quick fixes" {
     }
 }
 
+test "lsp_backend: one action fixes every certain mistake in a file" {
+    if std.os.target_os() > 1u8 { return }
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+        let root = std.os.temp_dir(sse_tmp(), "blood-lsp-fix-all")?
+        defer { std.os.remove_all(root) ?? () }
+        lt_put("$root/package.blood", "Package { name: \"demo\" }\n")?
+        let src = "namespace demo\n\npub struct Box { pub n: u64 }\npub fn bump(mut b: Box) { b.n += 1 }\npub fn read(b: Box) -> u64 { b.n }\n\npub fn go() -> u64 {\n    let b = Box { n: 1 }\n    bump(b)\n    bump(b)\n    read(mut b)\n}\n"
+        lt_put("$root/main.blood", src)?
+        let uri = blood.lsp.path_to_uri("$root/main.blood")?
+        let be = lsp_backend_new(LspBackendConfig { root: root.clone(), identity: k2r_identity()? })
+        defer lsp_backend_close(mut be)
+        let doc = lt_doc(uri.clone(), 1, src.clone())
+        let _ = lsp_backend_handle(mut be, .DidOpen { doc: doc.clone() })
+        let all = lsp_fix_all(be, doc)
+        assert all.len() == 1 && all[0].title == "Fix all in this file" && all[0].kind == "source.fixAll.blood"
+        assert (all[0].edit.changes.get_cloned(uri) ?? []).len() == 3
+        let at = src.find("bump(b)")? + 5
+        let here = lsp_actions(be, doc, blood.lsp.ByteSpan.new(at, at).to_range(doc.index, src, be.encoding))
+        assert here.len() == 2 && here[0].title == "Pass as mut" && here[1].title == "Pass as mut everywhere in this file"
+        assert (here[1].edit.changes.get_cloned(uri) ?? []).len() == 2
+        // Only one `mut` too many, so there is nothing to join.
+        let last = src.find("b)\n}")?
+        assert lsp_actions(be, doc, blood.lsp.ByteSpan.new(last, last).to_range(doc.index, src, be.encoding)).len() == 1
+    }
+}
+
 test "name fixes take the compiler's suggestion" {
     let std_edit = lsp_name_edit("f(std.swap)", blood.lsp.ByteSpan.new(2, 10), "unbound_name", "std.swap is not bound; did you mean std.Vec.swap or std.buf.swap or std.mem.swap?", "app")
     assert std_edit is .Some(e) && e.0 == blood.lsp.ByteSpan.new(2, 10) && e.1 == ["std.Vec.swap", "std.buf.swap", "std.mem.swap"]

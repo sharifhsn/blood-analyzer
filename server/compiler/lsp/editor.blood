@@ -62,6 +62,9 @@ pub struct TextEdit {
 @derive(std.Json)
 pub struct WorkspaceEdit { pub changes: Map<str, Vec<TextEdit>> }
 
+/// The kind of the action that applies every certain fix in a file.
+pub const FIX_ALL_KIND: str = "source.fixAll.blood"
+
 @derive(std.Json)
 pub struct CodeAction {
     pub title: str
@@ -151,6 +154,7 @@ pub enum EditorQuery {
     Rename { position: Position, new_name: str }
     Tokens { range: Option<Range> }
     Actions { range: Range }
+    FixAll
 }
 
 pub enum EditorResult {
@@ -197,6 +201,17 @@ priv fn editor_reply(move id: RpcId, move result: EditorResult) -> RpcResponse {
     }
 }
 
+/// Whether an editor asks for Fix All. A kind also stands for everything under it, so `source` counts.
+priv fn asks_fix_all(only: Vec<str>) -> bool {
+    for kind in only { if kind != "" && (kind == FIX_ALL_KIND || FIX_ALL_KIND.starts_with("$kind.")) { return true } }
+    false
+}
+
+test "Fix All answers to its own kind and the kinds above it" {
+    assert asks_fix_all(["source.fixAll.blood"]) && asks_fix_all(["source.fixAll"]) && asks_fix_all(["refactor", "source"])
+    assert !asks_fix_all(["source.fix"]) && !asks_fix_all(["source.organizeImports"]) && !asks_fix_all(["source.fixAll.other"])
+}
+
 priv fn editor_request(mut s: Server, move id: RpcId, method: str, raw: str) -> Vec<LspEvent> {
     let (uri, query) = if method == "textDocument/semanticTokens/full" {
         let p = std.json.decode<DocumentSymbolParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid semantic token request")
@@ -206,10 +221,10 @@ priv fn editor_request(mut s: Server, move id: RpcId, method: str, raw: str) -> 
         (p.text_document.uri, EditorQuery.Tokens { range: .Some(p.range) })
     } else if method == "textDocument/codeAction" {
         let p = std.json.decode<ActionParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid code action request")
-        if !p.context.only.is_empty() && !p.context.only.contains("quickfix") {
-            return send_event(encode_rpc_response(rpc_ok(id, "[]")))
-        }
-        (p.text_document.uri, EditorQuery.Actions { range: p.range })
+        let only = p.context.only.clone()
+        if only.is_empty() || only.contains("quickfix") { (p.text_document.uri, EditorQuery.Actions { range: p.range }) }
+        else if asks_fix_all(only) { (p.text_document.uri, EditorQuery.FixAll) }
+        else { return send_event(encode_rpc_response(rpc_ok(id, "[]"))) }
     } else if method == "textDocument/rename" {
         let p = std.json.decode<RenameParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid rename request")
         (p.text_document.uri, EditorQuery.Rename { position: p.position, new_name: p.new_name })
