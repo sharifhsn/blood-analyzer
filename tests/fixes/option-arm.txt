@@ -1,0 +1,16 @@
+namespace demo
+
+pub fn first(xs: Vec<u64>) -> u64 {
+    $0match xs.get_cloned(0) {
+        .Some(x) => x
+    }
+}
+=== Add the missing arm
+namespace demo
+
+pub fn first(xs: Vec<u64>) -> u64 {
+    match xs.get_cloned(0) {
+        .Some(x) => x
+        .None => $todo
+    }
+}

@@ -1,0 +1,13 @@
+namespace demo
+
+pub fn run(limit: u64) -> u64 {
+    let count = limit + 1
+    $0cuont
+}
+=== Change to count
+namespace demo
+
+pub fn run(limit: u64) -> u64 {
+    let count = limit + 1
+    count
+}

@@ -21,6 +21,12 @@ Open [the inbox example](../examples/inbox/main.blood) and hover `mark`. Then re
 | A reference points at a shadowed local | [References](../server/compiler/drive/lsp/references.blood) and [locals](../server/compiler/drive/lsp/locals.blood) | [Protocol checks](../scripts/protocol.py) |
 | Go to type or implementations misses one | [Goto](../server/compiler/drive/lsp/goto.blood) | [Backend tests](../server/compiler/drive/lsp/lsp_tests.blood) |
 | A caller is missing | [Call hierarchy](../server/compiler/drive/lsp/calltree.blood) | [Protocol checks](../scripts/protocol.py) |
+| A signature quick fix is missing or misplaced | [Signature fixes](../server/compiler/drive/lsp/signature.blood) | [Backend tests](../server/compiler/drive/lsp/lsp_tests.blood) and [test-fixes.py](../scripts/test-fixes.py) |
+| A `mut`, `move` or missing field fix is wrong | [Call fixes](../server/compiler/drive/lsp/callfix.blood) | [Backend tests](../server/compiler/drive/lsp/lsp_tests.blood) and [test-fixes.py](../scripts/test-fixes.py) |
+| Missing `match` arms are wrong | [Arms](../server/compiler/drive/lsp/arms.blood) | [Backend tests](../server/compiler/drive/lsp/lsp_tests.blood) and [test-fixes.py](../scripts/test-fixes.py) |
+| A name fix changes the wrong word | [Name fixes](../server/compiler/drive/lsp/namefix.blood) | [Backend tests](../server/compiler/drive/lsp/lsp_tests.blood) and [test-fixes.py](../scripts/test-fixes.py) |
+| A parameter is marked `mut` or `move` wrongly | [Parameter fixes](../server/compiler/drive/lsp/paramfix.blood) | [Backend tests](../server/compiler/drive/lsp/lsp_tests.blood) and [test-fixes.py](../scripts/test-fixes.py) |
+| Expand Selection skips a step | [Selection](../server/compiler/drive/lsp/selection.blood) | [Backend tests](../server/compiler/drive/lsp/lsp_tests.blood) |
 | A warning survives an edit | [Lint](../server/compiler/drive/lsp/lint.blood) and [actions](../server/compiler/drive/lsp/actions.blood) | [VS Code host test](../scripts/verify-host.cjs) |
 | Hover is right, inline hint is wrong | [VS Code summaries](../vscode/footprints.cjs) | [Hint tests](../tests/footprints.test.cjs) |
 | Server fails to start | [VS Code installer](../vscode/install.cjs) or [Zed adapter](../zed/src/lib.rs) | [Editor setup](../CONTRIBUTING.md#editor-clients) |

@@ -25,6 +25,8 @@ vim.lsp.enable("blood_analyzer")
 | List implementations | `gri` |
 | List references | `grr` |
 | Rename | `grn` |
+| Show quick fixes | `gra` |
+| Expand or shrink the selection | `an` or `in` in visual mode |
 
 `:lua vim.lsp.buf.incoming_calls()` lists the callers of the function under the cursor. `outgoing_calls()` lists the functions it calls.
 
@@ -56,6 +58,7 @@ language-servers = ["blood-analyzer"]
 | List implementations | `g` `i` |
 | List references | `g` `r` |
 | Rename | `Space` `r` |
+| Show quick fixes | `Space` `a` |
 
 ### Syntax highlighting
 

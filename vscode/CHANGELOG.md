@@ -6,6 +6,9 @@
 - Go to Definition works on fields, variants and methods, and on a declaration's own name.
 - Go to Type Definition leads from a value, field or call to its type. Go to Implementations lists the `impl` blocks of a trait, a trait method or a type.
 - Show Call Hierarchy lists the callers of a function and the functions it calls.
+- Quick fixes add a missing error to a function's `fails`, or a missing service to its `needs`. Others write the missing arms of a `match`, add a missing struct field, correct `mut` and `move` on an argument or a parameter, or change a name to the one the compiler suggests.
+- Hovers and Go to Definition work in a file that already has an error when you open it.
+- Expand Selection grows from a name to its chain, call, argument, statement and block.
 - Completion follows chains such as `panel.size.` and calls such as `inbox.first().`, and includes methods from `impl` blocks.
 - Completion after `fail .` offers the variants of the function's error types.
 - Completion shows the written type and docs of fields and variants.

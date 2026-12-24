@@ -1,0 +1,21 @@
+namespace demo
+
+pub struct Panel { pub width: u64 }
+
+pub fn grow(mut p: Panel) { p.width += 1 }
+
+pub fn run() {
+    let p = Panel { width: 1 }
+    grow($0p)
+}
+=== Pass as mut
+namespace demo
+
+pub struct Panel { pub width: u64 }
+
+pub fn grow(mut p: Panel) { p.width += 1 }
+
+pub fn run() {
+    let p = Panel { width: 1 }
+    grow(mut p)
+}

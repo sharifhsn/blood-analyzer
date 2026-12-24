@@ -1,0 +1,11 @@
+namespace demo
+
+pub struct Panel { pub names: Vec<str> }
+
+pub fn count(p: Panel) -> u64 { $0p.nmes.len() }
+=== Change to names
+namespace demo
+
+pub struct Panel { pub names: Vec<str> }
+
+pub fn count(p: Panel) -> u64 { p.names.len() }

@@ -1,0 +1,19 @@
+namespace demo
+
+pub fn emit(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(text)?
+}
+
+pub fn hello() fails { std.sys.IoError } {
+    $0emit("hello")?
+}
+=== Add std.sys.Stdio to needs
+namespace demo
+
+pub fn emit(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(text)?
+}
+
+pub fn hello() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    emit("hello")?
+}

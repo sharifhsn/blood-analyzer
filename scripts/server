@@ -149,8 +149,9 @@ def dev(directory):
             pin.write_text(revision)
             staged.rename(store)
     print(f"Development compiler: {compiler}", flush=True)
-    subprocess.run([sys.executable, ROOT / "scripts/test-hover.py", "--server", compiler],
-                   env=dict(os.environ, BLOOD_STD_STORE=str(store)), check=True)
+    for name in ("test-hover.py", "test-completion.py", "test-fixes.py"):
+        subprocess.run([sys.executable, ROOT / "scripts" / name, "--server", compiler],
+                       env=dict(os.environ, BLOOD_STD_STORE=str(store)), check=True)
 
 
 def main():

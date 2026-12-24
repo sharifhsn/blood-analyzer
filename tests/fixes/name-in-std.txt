@@ -1,0 +1,7 @@
+namespace demo
+
+pub fn run(mut a: u64, mut b: u64) { $0std.swap(mut a, mut b) }
+=== Change to std.mem.swap
+namespace demo
+
+pub fn run(mut a: u64, mut b: u64) { std.mem.swap(mut a, mut b) }

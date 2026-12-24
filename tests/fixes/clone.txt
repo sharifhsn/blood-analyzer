@@ -1,0 +1,11 @@
+namespace demo
+
+pub fn keep(move name: str) -> str { name }
+
+pub fn run(name: str) -> str { keep($0name) }
+=== Pass a clone
+namespace demo
+
+pub fn keep(move name: str) -> str { name }
+
+pub fn run(name: str) -> str { keep(name.clone()) }

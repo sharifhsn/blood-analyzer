@@ -1,0 +1,11 @@
+namespace demo
+
+pub struct Panel { pub names: Vec<str> }
+
+pub fn keep(p: Panel) -> Panel { $0p }
+=== Mark parameter p as move
+namespace demo
+
+pub struct Panel { pub names: Vec<str> }
+
+pub fn keep(move p: Panel) -> Panel { p }

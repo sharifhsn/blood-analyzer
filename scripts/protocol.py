@@ -353,6 +353,10 @@ pub fn exercise(p: Point) -> u64 {
         kinds=query('typeDefinition',code,code.index('p.size'))
         assert [(k['uri'],k['range']) for k in kinds]==[(other.as_uri(),region(peer,peer.index('Point'),peer.index('Point')+5))],kinds
         assert query('implementation',code,point)==[]
+        send('textDocument/selectionRange',dict(textDocument=doc,positions=[pos(code,code.index('p.size')+3)]),43)
+        grown=receive(43)[0]
+        assert grown['range']==region(code,code.index('p.size')+2,code.index('p.size')+6),grown
+        assert grown['parent']['range']['start']==pos(code,code.index('p.size')),grown
         called=query('prepareCallHierarchy',code,code.index('sum(10'))
         assert [c['name'] for c in called]==['sum'],called
         send('callHierarchy/incomingCalls',dict(item=called[0]),42)

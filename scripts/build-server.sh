@@ -30,3 +30,5 @@ BLOOD_SEED="$seed" BLOOD_LSP="$target/server/blood" python3 "$root/scripts/proto
 python3 "$root/scripts/test-pinned.py" "$target/server/blood-analyzer"
 python3 "$root/scripts/ownership.py" "$target/server/blood"
 python3 "$root/scripts/test-hover.py" --server "$target/server/blood"
+python3 "$root/scripts/test-completion.py" --server "$target/server/blood"
+python3 "$root/scripts/test-fixes.py" --server "$target/server/blood"

@@ -53,6 +53,8 @@ To rerun just one case without recompiling, use the command below. Rebuild after
 python3 scripts/test-hover.py tests/hover/mutation.txt
 ```
 
+Quick fixes work the same way with [test-fixes.py](scripts/test-fixes.py). A case under [tests/fixes](tests/fixes/fails.txt) holds a program with one `$0`, a line with `===` and the title of the fix, and the program after it.
+
 You can also use `--server /absolute/path/to/blood` with another Blood Analyzer build. For a change that affects live edits or multiple files, add a scenario to [protocol.py](scripts/protocol.py) or [ownership.py](scripts/ownership.py). [How an edit becomes a hover](docs/architecture.md) traces the code behind the example.
 
 ## Editor clients

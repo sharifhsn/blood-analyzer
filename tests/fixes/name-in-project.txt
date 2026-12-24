@@ -1,0 +1,11 @@
+namespace demo
+
+pub fn greeting() -> str { "hi" }
+
+pub fn run() -> str { $0greetign() }
+=== Change to greeting
+namespace demo
+
+pub fn greeting() -> str { "hi" }
+
+pub fn run() -> str { greeting() }

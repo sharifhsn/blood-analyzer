@@ -1,0 +1,23 @@
+namespace demo
+
+pub struct Panel { pub names: Vec<str> }
+
+pub fn keep(move p: Panel) -> u64 { p.names.len() }
+
+pub fn run() -> u64 {
+    let p = Panel { names: [] }
+    let n = keep(p)
+    n + $0p.names.len()
+}
+=== Pass a clone of p earlier
+namespace demo
+
+pub struct Panel { pub names: Vec<str> }
+
+pub fn keep(move p: Panel) -> u64 { p.names.len() }
+
+pub fn run() -> u64 {
+    let p = Panel { names: [] }
+    let n = keep(p.clone())
+    n + p.names.len()
+}

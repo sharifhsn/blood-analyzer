@@ -1,0 +1,11 @@
+namespace demo
+
+pub struct Panel { pub width: u64 }
+
+pub fn grow(p: Panel) { $0p.width += 1 }
+=== Mark parameter p as mut
+namespace demo
+
+pub struct Panel { pub width: u64 }
+
+pub fn grow(mut p: Panel) { p.width += 1 }

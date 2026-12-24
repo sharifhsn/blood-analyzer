@@ -1,0 +1,15 @@
+namespace demo
+
+pub struct Panel { pub width: u64, pub height: u64 }
+
+pub fn small() -> Panel {
+    $0Panel { width: 1 }
+}
+=== Add height
+namespace demo
+
+pub struct Panel { pub width: u64, pub height: u64 }
+
+pub fn small() -> Panel {
+    Panel { width: 1, height: $height }
+}

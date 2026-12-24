@@ -1,0 +1,17 @@
+namespace demo
+
+pub fn keep(move name: str) -> str { name }
+
+pub fn run() -> str {
+    let name = "a name longer than twenty-three bytes"
+    keep(mut $0name)
+}
+=== Pass with move
+namespace demo
+
+pub fn keep(move name: str) -> str { name }
+
+pub fn run() -> str {
+    let name = "a name longer than twenty-three bytes"
+    keep(move name)
+}

@@ -1,0 +1,15 @@
+namespace demo
+
+pub enum LoadError { Missing }
+
+pub fn fetch() -> u64 fails { LoadError } { fail .Missing }
+
+pub fn run() -> u64 { $0fetch()? }
+=== Add LoadError to fails
+namespace demo
+
+pub enum LoadError { Missing }
+
+pub fn fetch() -> u64 fails { LoadError } { fail .Missing }
+
+pub fn run() -> u64 fails { LoadError } { fetch()? }

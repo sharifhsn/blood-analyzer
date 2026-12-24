@@ -1,0 +1,21 @@
+namespace demo
+
+pub enum Shape { Dot, Line(u64), Box { side: u64 } }
+
+pub fn size(s: Shape) -> u64 {
+    $0match s {
+        .Dot => 0
+    }
+}
+=== Add 2 missing arms
+namespace demo
+
+pub enum Shape { Dot, Line(u64), Box { side: u64 } }
+
+pub fn size(s: Shape) -> u64 {
+    match s {
+        .Dot => 0
+        .Line(_) => $todo
+        .Box { .. } => $todo2
+    }
+}
