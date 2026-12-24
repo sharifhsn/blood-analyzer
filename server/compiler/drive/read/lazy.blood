@@ -91,7 +91,7 @@ fn k2_load_row(mut read: K2Read, i: u64) -> K2RowLoad needs { std.sys.Fs } {
     if read.defs[i].loaded { return .Done }
     if !read.defs[i].bound { return .Missing }
     let id = read.defs[i].id
-    let .Some(m) = read.pin.member(id) else { return .Missing }
+    let .Some(m) = read.pin.member_in_batch(id) else { return .Missing }
     let blood.query.MemberInput { form, visibility, trust, sidecar, targets, .. } = move m
     let tag = if form.canon.len() == 0 { "def" } else { q_tag_name(blood.codec.def_tag_of(form.canon[0])) }
     let slot_ids: Vec<blood_core.DefId> = Vec.with_capacity(targets.len())
