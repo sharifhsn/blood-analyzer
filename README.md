@@ -83,6 +83,10 @@ Hover a function to see the fields it reads and the ones it may change.
 
 Unpack the [Zed extension source](https://github.com/sharifhsn/blood-analyzer/releases/download/v0.1.2/blood-analyzer-zed-0.1.2.zip). In **Install Dev Extension**, choose the folder containing `extension.toml`. Zed needs Rust to build the adapter. [Zed setup](zed/README.md)
 
+### Neovim and Helix
+
+Install the standalone server, then add the [Neovim or Helix config](docs/editors.md).
+
 ### Standalone
 
 On Apple Silicon or Linux x86-64, review the [installer](scripts/install.sh) and run it in a terminal.
