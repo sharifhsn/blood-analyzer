@@ -118,6 +118,8 @@ priv struct LspBackend {
     priv uri_by_rel: Map<str, str> = Map.new()
     priv snapshots: blood.lsp.SnapshotStore = blood.lsp.SnapshotStore.new()
     priv nav_by_uri: Map<str, LspDocNav> = Map.new()
+    /// Owner of the last dotted completion. A host with its own `std` index looks members up by it.
+    priv completion_owner: str = ""
     priv defs: Vec<LspDefInfo> = []
     priv defs_by_path: Map<str, Vec<u64>> = Map.new()
     priv current_index: bool = false

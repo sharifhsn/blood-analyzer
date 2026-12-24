@@ -682,6 +682,11 @@ priv fn lsp_backend_handle(
                 .None
             } else if lsp_local_at(be, doc, byte_offset) is .Some((hit, decl)) {
                 lsp_local_hover(be, doc, hit, decl)
+            } else if lsp_type_use_at(be, doc, byte_offset) is .Some((row, span)) {
+                // A type in a signature describes itself, not the declaration around it.
+                blood.lsp.build_hover(be.defs[row].sig, be.defs[row].doc, be.ownership.get_cloned(row) ?? "", .Some(span), doc.index, doc.text, be.encoding)
+            } else if lsp_field_at(mut be, doc, byte_offset) is .Some((field, span)) {
+                lsp_field_hover(be, doc, field, span)
             } else {
                 match lsp_lookup_doc(be, doc, byte_offset) {
                     .Some((snap, hit)) => match lsp_resolve_target(be, hit, true) {
@@ -708,8 +713,19 @@ priv fn lsp_backend_handle(
             } else if lsp_local_at(be, doc, byte_offset) is .Some((_, decl)) {
                 let range = decl.span.to_range(doc.index, doc.text, be.encoding)
                 .Some(blood.lsp.Location { uri: doc.uri.clone(), range })
+            } else if lsp_field_at(mut be, doc, byte_offset) is .Some((field, _)) {
+                let target = be.defs[field.owner].clone()
+                target.selection_span = field.name_span
+                let cache: Map<str, (str, blood.lsp.LineIndex)> = Map.new()
+                lsp_def_location(be, target, mut cache)
             } else {
-                lsp_resolve_definition(be, doc, byte_offset)
+                match lsp_resolve_definition(be, doc, byte_offset) {
+                    .Some(loc) => .Some(loc)
+                    // A declaration is its own definition. Editors use this to offer references.
+                    .None => if lsp_occurrence_at(be, doc, byte_offset) is .Some(hit) && hit.declaration {
+                        .Some(blood.lsp.Location { uri: doc.uri.clone(), range: hit.span.to_range(doc.index, doc.text, be.encoding) })
+                    } else { .None }
+                }
             }
             .Definition { id, result, token }
         }

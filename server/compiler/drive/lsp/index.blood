@@ -874,6 +874,9 @@ priv fn lsp_index_from_read(
                 field_docs.insert(field.clone(), doc)
             }
         }
+        for v in variants {
+            if d.sidecar.member_docs.get_cloned_str(v.name) is .Some(doc) { field_docs.insert(v.name.clone(), doc) }
+        }
         let params: Vec<LspParam> = if d.tag == "fn" { lsp_params(sig) } else { [] }
         defs.push(LspDefInfo {
             params,

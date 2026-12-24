@@ -377,6 +377,11 @@ priv fn lsp_bind_condition(tree: blood.Surface, cond: blood.SurfaceExprId, posit
 }
 
 priv fn lsp_visible_bindings(mut be: LspBackend, doc: blood.lsp.OpenDoc, tree: blood.Surface, ns: str, offset: u64) -> Map<str, str> needs { std.sys.Fs } {
+    lsp_scope_at(mut be, doc, tree, ns, offset).names
+}
+
+/// Names in scope at `offset`, with their types and declarations.
+priv fn lsp_scope_at(mut be: LspBackend, doc: blood.lsp.OpenDoc, tree: blood.Surface, ns: str, offset: u64) -> LspBindings needs { std.sys.Fs } {
     let b = LspBindings { ns: ns.clone() }
     for item in tree.items {
         if item.kind is .Fn { params, body, .. } && lsp_inside(tree, body, offset) {
@@ -441,7 +446,7 @@ priv fn lsp_visible_bindings(mut be: LspBackend, doc: blood.lsp.OpenDoc, tree: b
             }
         }
     }
-    b.names
+    b
 }
 
 priv fn lsp_completion_kind(tag: str) -> u32 {
@@ -488,6 +493,15 @@ priv fn lsp_receiver_owner(be: LspBackend, tree: blood.Surface, ns: str, names: 
     ""
 }
 
+/// The namespace that holds the members of type `owner`, as written in `ns`.
+priv fn lsp_owner_path(be: LspBackend, ns: str, owner: str) -> str {
+    if owner.contains(".") || !defs_is_type_segment(owner) { return owner.clone() }
+    let local = blood.declared_join(ns, owner)
+    for d in be.defs { if d.display == local { return local } }
+    if blood.resolve.prelude_companion_ns(owner) is .Some(module) { return "std.$module" }
+    blood.resolve.std_prelude().get_cloned(owner) ?? local
+}
+
 priv fn lsp_complete(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Vec<blood.lsp.CompletionItem> needs { std.sys.Fs } {
     if off > doc.text.len() { return [] }
     let start = off
@@ -521,16 +535,8 @@ priv fn lsp_complete(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Ve
             instance = true
             owner = ty
         } else { owner = recv.clone() }
-        if !owner.contains(".") && defs_is_type_segment(owner) {
-            let local = blood.declared_join(ns, owner)
-            let known = for d in be.defs { if d.display == local { break true } } else { false }
-            if known { owner = local }
-            else if blood.resolve.prelude_companion_ns(owner) is .Some(module) {
-                owner = "std.$module"
-            } else {
-                owner = blood.resolve.std_prelude().get_cloned(owner) ?? local
-            }
-        }
+        owner = lsp_owner_path(be, ns, owner)
+        be.completion_owner = owner.clone()
     } else {
         for name in names.keys_view() { s.add(name, 6, names.get_cloned(name) ?? "", "") }
     }

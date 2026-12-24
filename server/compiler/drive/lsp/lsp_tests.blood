@@ -2233,7 +2233,7 @@ test "lsp_backend: go-to-definition resolves explicit signature types, generics,
         lt_assert_loc_at(lt_def_at(mut be, main_uri, 1i64, main_src, sibling_priv_ty), types_uri, types_src, sibling_priv_def, 11u64)
 
         // Negative controls: generic type param `T` must not jump to `struct T`, primitives (`u8`, `u64`),
-        // keywords, and field names (`value` in `item.value`) return None.
+        // and keywords return None. A field name jumps to its declaration.
         let generic_t_use = lt_find_byte(main_src, "(move x: T)") + 9u64
         let prim_u8 = lt_find_byte(main_src, "value: u8") + 7u64
         let prim_u64_in_opt = lt_find_byte(main_src, "Option<u64>") + 7u64
@@ -2242,7 +2242,8 @@ test "lsp_backend: go-to-definition resolves explicit signature types, generics,
         assert lt_def_at(mut be, main_uri, 1i64, main_src, generic_t_use) is .None
         assert lt_def_at(mut be, main_uri, 1i64, main_src, prim_u8) is .None
         assert lt_def_at(mut be, main_uri, 1i64, main_src, prim_u64_in_opt) is .None
-        assert lt_def_at(mut be, main_uri, 1i64, main_src, field_value) is .None
+        let field_decl = lt_find_byte_from(main_src, "value", lt_find_byte(main_src, "struct Item"))
+        lt_assert_loc_at(lt_def_at(mut be, main_uri, 1i64, main_src, field_value), main_uri, main_src, field_decl, 5u64)
         assert lt_def_at(mut be, main_uri, 1i64, main_src, kw_priv) is .None
     }
 }
@@ -2436,11 +2437,12 @@ test "lsp_backend: go-to-definition resolves parameters, local bindings, pattern
         lt_assert_loc_at(lt_def_at(mut be, main_uri, 1i64, main_src, lt_find_byte(main_src, "item.value +")), main_uri, main_src, item_param, 4u64)
         lt_assert_loc_at(lt_def_at(mut be, main_uri, 1i64, main_src, lt_find_byte(main_src, "count = count") + 8u64), main_uri, main_src, count_param, 5u64)
 
-        // Field-access & dot-call negative controls: `value` in `item.value` must NOT jump to `let value`;
+        // Field-access & dot-call negative controls: `value` in `item.value` must jump to the field, NOT `let value`;
         // `get` in `item.get()` must jump to `Item.get` (NOT `let get`).
         let field_value = lt_find_byte(main_src, "item.value +") + 5u64
         let dot_get = lt_find_byte(main_src, "item.get()") + 5u64
-        assert lt_def_at(mut be, main_uri, 1i64, main_src, field_value) is .None
+        let field_decl = lt_find_byte_from(main_src, "value", lt_find_byte(main_src, "struct Item"))
+        lt_assert_loc_at(lt_def_at(mut be, main_uri, 1i64, main_src, field_value), main_uri, main_src, field_decl, 5u64)
         lt_assert_loc_at(lt_def_at(mut be, main_uri, 1i64, main_src, dot_get), main_uri, main_src, item_get_def, 3u64)
 
         // Sequential RHS self-shadowing (`let x = 1; let x = x + 2`) & block shadowing.
@@ -3453,5 +3455,106 @@ test "lsp_backend: local definition and hover distinguish shadowed bindings" {
         let .Definition { result: .Some(loc), .. } = result else { assert false; return }
         assert loc.uri == uri && loc.range.start.line == 2 && loc.range.start.character == 8
         assert loc.range.end.character == 13
+        // A declaration resolves to itself, so editors can offer its references.
+        lt_assert_loc_at(lt_def_at(mut be, uri, 1, src, lt_find_byte(src, "fn read") + 4), uri, src, lt_find_byte(src, "fn read") + 3, 4)
+        assert lt_def_at(mut be, uri, 1, src, lt_find_byte(src, "pub fn")) is .None
     }
+}
+
+test "lsp_backend: types in signatures and fields describe themselves" {
+    if std.os.target_os() > 1u8 { return }
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+        let root = std.os.temp_dir(sse_tmp(), "blood-lsp-fields")?
+        defer { std.os.remove_all(root) ?? () }
+        lt_put("$root/package.blood", "Package { name: \"demo\" }\n")?
+        let shape = "namespace demo.shape\n\npub struct Size {\n    /// Pixels across.\n    pub width: u64\n}\n\npub struct Panel {\n    pub size: Size\n    pub tags: u64\n}\n"
+        let src = "namespace demo\n\npub fn make() -> demo.shape.Panel {\n    demo.shape.Panel { size: demo.shape.Size { width: 1 }, tags: 0 }\n}\n\npub fn area(panel: demo.shape.Panel) -> u64 {\n    let width = 3\n    let made = make().size\n    panel.size.width + width + made.width + panel.tags\n}\n"
+        lt_put("$root/shape.blood", shape)?
+        lt_put("$root/main.blood", src)?
+        let shape_uri = blood.lsp.path_to_uri("$root/shape.blood")?
+        let uri = blood.lsp.path_to_uri("$root/main.blood")?
+        let be = lsp_backend_new(LspBackendConfig { root: root.clone(), identity: k2r_identity()? })
+        defer lsp_backend_close(mut be)
+        let _ = lsp_backend_handle(mut be, .DidOpen { doc: lt_doc(uri.clone(), 1, src.clone()) })
+
+        // The parameter's type describes the struct, not `area`.
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "Panel) -> u64") + 1, "pub struct Panel", "")
+
+        let chain = lt_find_byte(src, "panel.size.width")
+        assert lt_hover_has(mut be, uri, src, chain + 7, "pub size: Size", "Field · `Panel`")
+        assert lt_hover_has(mut be, uri, src, chain + 12, "pub width: u64", "Pixels across.")
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "make().size") + 8, "pub size: Size", "Field · `Panel`")
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "made.width") + 6, "pub width: u64", "Field · `Size`")
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "panel.tags") + 7, "pub tags: u64", "Field · `Panel`")
+        // A local with the same name as a field stays a local.
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "+ width") + 3, "let width: u64", "Line 8")
+
+        let width_decl = lt_find_byte(shape, "width: u64")
+        lt_assert_loc_at(lt_def_at(mut be, uri, 1, src, chain + 12), shape_uri, shape, width_decl, 5)
+
+        // Open and move the declaring file. The field follows its live text.
+        let moved = "// note\n$shape"
+        let _ = lsp_backend_handle(mut be, .DidOpen { doc: lt_doc(shape_uri.clone(), 1, moved.clone()) })
+        lt_assert_loc_at(lt_def_at(mut be, uri, 1, src, chain + 12), shape_uri, moved, width_decl + 8, 5)
+        assert lt_hover_has(mut be, shape_uri, moved, width_decl + 9, "pub width: u64", "Field · `Size`")
+    }
+}
+
+test "lsp_backend: variants describe themselves in patterns, paths and declarations" {
+    if std.os.target_os() > 1u8 { return }
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+        let root = std.os.temp_dir(sse_tmp(), "blood-lsp-variants")?
+        defer { std.os.remove_all(root) ?? () }
+        lt_put("$root/package.blood", "Package { name: \"demo\" }\n")?
+        let src = "namespace demo\n\npub enum Load {\n    /// Nothing yet.\n    Empty\n    Ready { size: u64 }\n    Pair(u64, bool)\n}\n\npub enum Other { Empty, Full }\n\npub fn size(load: Load) -> u64 {\n    match load {\n        .Ready { size } => size\n        .Pair(n, _) => n\n        .Empty => 0\n    }\n}\n\npub fn make() -> Load { Load.Ready { size: 1 } }\n"
+        lt_put("$root/main.blood", src)?
+        let uri = blood.lsp.path_to_uri("$root/main.blood")?
+        let be = lsp_backend_new(LspBackendConfig { root: root.clone(), identity: k2r_identity()? })
+        defer lsp_backend_close(mut be)
+        let _ = lsp_backend_handle(mut be, .DidOpen { doc: lt_doc(uri.clone(), 1, src.clone()) })
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, ".Ready") + 2, "Ready { size: u64 }", "Variant · `Load`")
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, ".Pair") + 2, "Pair(u64, bool)", "Variant · `Load`")
+        // `Other` has the same variant name. The tested value decides.
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, ".Empty") + 2, "Empty", "Nothing yet.")
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "Load.Ready") + 6, "Ready { size: u64 }", "Variant · `Load`")
+        let ready = lt_find_byte(src, "Ready { size: u64 }")
+        assert lt_hover_has(mut be, uri, src, ready + 1, "Ready { size: u64 }", "Variant · `Load`")
+        lt_assert_loc_at(lt_def_at(mut be, uri, 1, src, lt_find_byte(src, ".Ready") + 2), uri, src, ready, 5)
+    }
+}
+
+test "lsp source: hover and definition from text alone" {
+    let src = "namespace main\n\n/// A drop.\npub struct Drop {\n    /// Width in cells.\n    pub size: u64\n}\n\npub enum Step { Wait, Fall { by: u64 } }\n\n/// Moves a drop.\npub fn move_by(drop: Drop, step: Step) -> u64 {\n    let é = 1\n    let size = drop.size\n    match step {\n        .Wait => size\n        .Fall { by } => by + drop.size\n    }\n}\n\npub fn main() -> u64 { move_by(Drop { size: 1 }, Step.Wait) }\n"
+    let use_field = lt_find_byte(src, "by + drop.size") + 10
+    let field = lsp_source_find(src, use_field) ?? { assert false; return }
+    assert field.signature == "pub size: u64" && field.docs == "Width in cells." && field.note == "Field · Drop"
+    assert src[field.start..field.end] == "size" && field.def_start == lt_find_byte(src, "size: u64")
+    let variant = lsp_source_find(src, lt_find_byte(src, ".Fall") + 1) ?? { assert false; return }
+    assert variant.signature == "Fall { by: u64 }" && variant.def_start == lt_find_byte(src, "Fall { by: u64 }")
+    let call = lsp_source_find(src, lt_find_byte(src, "move_by(Drop") + 2) ?? { assert false; return }
+    assert call.docs == "Moves a drop." && call.signature.contains("-> u64") && call.def_start == lt_find_byte(src, "move_by(drop")
+    let ty = lsp_source_find(src, lt_find_byte(src, "drop: Drop") + 7) ?? { assert false; return }
+    assert ty.signature == "pub struct Drop" && ty.docs == "A drop."
+    // The local `size` is the `let`, not the field with the same name.
+    let local = lsp_source_find(src, lt_find_byte(src, "=> size") + 4) ?? { assert false; return }
+    assert local.def_start == lt_find_byte(src, "let size") + 4
+    assert lsp_source_info(src, lt_find_byte(src, "A drop.") + 3) == "{}"
+    assert lsp_source_info(src, lt_find_byte(src, "u64")) == "{}"
+    assert lsp_source_info(src, src.len() + 1) == "{}"
+    let _ = lsp_source_info("pub fn broken( {", 8)
+
+    // A broken function doesn't silence the ones around it.
+    let broken = "$src\npub fn half(a: u64) -> u64 { a + (\n"
+    let still = lsp_source_find(broken, use_field) ?? { assert false; return }
+    assert still.signature == "pub size: u64" && broken[still.start..still.end] == "size"
+
+    let lib = "namespace main\n\npub fn run(xs: Vec<str>) -> u64 needs { std.sys.Stdio } {\n    std.sys.Stdio.eprintln(\"hi\")\n    xs.len()\n}\n"
+    let write = lsp_source_find(lib, lt_find_byte(lib, "eprintln") + 1) ?? { assert false; return }
+    assert write.std == "std.sys.Stdio.eprintln" && write.signature == "" && write.def_start == write.def_end
+    let len = lsp_source_find(lib, lt_find_byte(lib, "len()")) ?? { assert false; return }
+    assert len.std == "std.Vec.len"
+    let vec = lsp_source_find(lib, lt_find_byte(lib, "Vec<str>")) ?? { assert false; return }
+    assert vec.std == "std.Vec"
+    // Declared in another file: nothing certain to say.
+    assert lsp_source_info("namespace main\n\npub fn run() -> u64 { helper() }\n", 38) == "{}"
 }

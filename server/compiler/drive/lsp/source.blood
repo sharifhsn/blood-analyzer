@@ -1,0 +1,173 @@
+namespace blood.drive
+
+/// What a name means, read from one source text. Offsets are UTF-8 bytes into that text.
+@derive(std.Json)
+priv struct LspSourceInfo {
+    start: u64
+    end: u64
+    signature: str = ""
+    docs: str = ""
+    note: str = ""
+    /// Equal to `def_end` when the declaration is not in this text.
+    def_start: u64 = 0
+    def_end: u64 = 0
+    /// Qualified path of a `std` name, unchecked: the host confirms it against its own index.
+    std: str = ""
+}
+
+/// The `///` lines directly above the line that holds `at`.
+priv fn lsp_docs_above(text: str, at: u64) -> str {
+    let lines: Vec<str> = []
+    let end = at
+    while end > 0 && text.byte(end - 1) != '\n' { end -= 1 }
+    while end > 0 {
+        let start = end - 1
+        while start > 0 && text.byte(start - 1) != '\n' { start -= 1 }
+        let line = text[start..end - 1].trim()
+        end = start
+        if line.starts_with("@") { continue }
+        if !line.starts_with("///") { break }
+        lines.push(line[3..line.len()].trim())
+    }
+    lines.reverse()
+    let docs = std.text.join(lines, "\n").trim()
+    if docs.len() <= 1000 { return docs }
+    docs[0..docs.floor_char_boundary(1000)].clone()
+}
+
+priv fn lsp_source_item(tree: blood.Surface, ns: str, name: str) -> Option<u64> {
+    let local = blood.declared_join(ns, name)
+    let exact: Option<u64> = .None
+    for i in 0..tree.items.len() {
+        let full = blood.declared_join(tree.items[i].ns, tree.items[i].name)
+        if full == local { return .Some(i) }
+        if full == name { exact = .Some(i) }
+    }
+    exact
+}
+
+priv fn lsp_source_member(tree: blood.Surface, text: str, ns: str, owner: str, name: str) -> Option<LspField> {
+    let at = lsp_source_item(tree, ns, owner) ?? return .None
+    for (label, member) in lsp_item_members(tree, tree.items[at], text) {
+        if label == name { return .Some(member.clone()) }
+    }
+    .None
+}
+
+/// `owner.word` when `owner` is a `std` type or namespace.
+priv fn lsp_source_std(be: LspBackend, ns: str, owner: str, start: u64, end: u64, word: str) -> Option<LspSourceInfo> {
+    let path = lsp_owner_path(be, ns, owner)
+    if path != "std" && !path.starts_with("std.") { return .None }
+    .Some(LspSourceInfo { start, end, std: "$path.$word" })
+}
+
+/// Hover and definition for an editor with a single source and no workspace, such as a web page.
+/// Answers only for names declared in `text`, and only when the declaration is certain.
+priv fn lsp_source_find(text: str, off: u64) -> Option<LspSourceInfo> {
+    if off > text.len() || !text.is_char_boundary(off) { return .None }
+    let start = off
+    let end = off
+    while start > 0 && lsp_is_ident_byte(text.byte(start - 1)) { start -= 1 }
+    while end < text.len() && lsp_is_ident_byte(text.byte(end)) { end += 1 }
+    if start == end { return .None }
+    let identity = (try blood.emit.BinaryIdentity.from_bytes(std.bytes.of_str("blood-analyzer-source"), "")).ok() ?? return .None
+    let be = lsp_backend_new(LspBackendConfig { identity })
+    let doc = blood.lsp.OpenDoc {
+        uri: "file:///main.blood", language_id: "blood", version: 1,
+        text: text.clone(), index: blood.lsp.LineIndex.build(text.clone()),
+    }
+    // People hover in the middle of an edit. Recovery blanks what is broken and keeps offsets.
+    let source = text.clone()
+    if (try blood.parse(text)) is .Err(_) {
+        let recovered = blood.recover_source(text, [])
+        source = recovered.text.clone()
+        be.syntax_recovery.insert(doc.uri.clone(), move recovered)
+    }
+    // Keywords, strings and comments have no cursor tree, or no name in it.
+    let tree = lsp_cursor_tree(be, doc, start, end) ?? return .None
+    let word = text[start..end].clone()
+    // Declarations keep their own names here; the cursor tree renames the one under the cursor.
+    let whole = (try blood.parse(source)).ok() ?? return .None
+    let ns = whole.ns.clone()
+    for scope in whole.scopes { if scope.span.lo.to_u64() < start { ns = scope.ns.clone() } }
+    let dotted = start > 0 && text.byte(start - 1) == '.'
+    if !dotted {
+        for item in whole.items {
+            if item.span.lo.to_u64() > start || item.span.hi.to_u64() < end { continue }
+            for (label, member) in lsp_item_members(whole, item, text) {
+                if member.name_span.lo == start && label == word {
+                    return .Some(lsp_source_answer(text, start, end, member, item.name))
+                }
+            }
+        }
+    }
+    let scope = provide { std.sys.MemFs } { lsp_scope_at(mut be, doc, tree, ns, start) }
+    let names = scope.names
+    let lo = start
+    while lo > 0 && (lsp_is_ident_byte(text.byte(lo - 1)) || text.byte(lo - 1) == '.') { lo -= 1 }
+    if dotted {
+        let recv = text[lo..start - 1].clone()
+        if blood.pat_bare_name(word) {
+            let owner = if recv == "" { lsp_pattern_owner(be, tree, ns, names, start - 1) } else { recv.clone() }
+            if lsp_source_member(whole, text, ns, owner, word) is .Some(member) {
+                return .Some(lsp_source_answer(text, start, end, member, owner))
+            }
+        } else {
+            let path = recv.split(".")
+            // A dotted path can name an item instead of a value, such as `std.sys.Stdio.eprintln`.
+            if recv == "" || names.contains_str(path[0]) {
+                let owner = names.get_cloned_str(path[0]) ?? ""
+                if recv == "" { owner = lsp_receiver_owner(be, tree, ns, names, lo) }
+                for i in 1..path.len() {
+                    let member = lsp_source_member(whole, text, ns, owner, path[i]) ?? return .None
+                    owner = member.head
+                }
+                if !(end < text.len() && text.byte(end) == '(') && lsp_source_member(whole, text, ns, owner, word) is .Some(member) {
+                    return .Some(lsp_source_answer(text, start, end, member, owner))
+                }
+                // A value's method is never an item in this text.
+                return lsp_source_std(be, ns, owner, start, end, word)
+            }
+        }
+    } else if scope.spans.get_cloned_str(word) is .Some(span) {
+        let at = lsp_find_last_ident(std.bytes.of_str(text), std.bytes.of_str(word), span.lo.to_u64(), span.hi.to_u64()) ?? return .None
+        let ty = scope.names.get_cloned_str(word) ?? ""
+        if scope.written.get_cloned_str(word) is .Some(id) {
+            let written = tree.types[id.index()].span
+            if written.hi.to_u64() <= start { ty = text[written.lo.to_u64()..written.hi.to_u64()].clone() }
+        }
+        return .Some(LspSourceInfo {
+            start, end, signature: if ty == "" { word.clone() } else { "$word: $ty" },
+            note: "Line ${doc.index.offset_to_position(text, at, .Utf8).line.to_u64() + 1}",
+            def_start: at, def_end: at + word.len(),
+        })
+    }
+    let at = lsp_source_item(whole, ns, text[lo..end]) ?? {
+        if dotted { return lsp_source_std(be, ns, text[lo..start - 1], start, end, word) }
+        let path = blood.resolve.std_prelude().get_cloned(word) ?? return .None
+        return .Some(LspSourceInfo { start, end, std: path })
+    }
+    let item = whole.items[at]
+    let hi = match item.kind {
+        .Fn { body, .. } => whole.exprs[body.index()].span.lo.to_u64()
+        _ => item.name_span.hi.to_u64()
+    }
+    .Some(LspSourceInfo {
+        start, end, signature: text[item.head.to_u64()..hi].trim(), docs: lsp_docs_above(text, item.head.to_u64()),
+        def_start: item.name_span.lo.to_u64(), def_end: item.name_span.hi.to_u64(),
+    })
+}
+
+priv fn lsp_source_answer(text: str, start: u64, end: u64, member: LspField, owner: str) -> LspSourceInfo {
+    let kind = if member.variant { "Variant" } else { "Field" }
+    LspSourceInfo {
+        start, end, signature: member.sig.clone(), docs: lsp_docs_above(text, member.name_span.lo),
+        note: "$kind · ${defs_last_segment(owner)}", def_start: member.name_span.lo, def_end: member.name_span.hi,
+    }
+}
+
+/// `lsp_source_find` as JSON, or `{}` when there is nothing certain to say.
+pub fn lsp_source_info(text: str, offset: u64) -> str {
+    let info = lsp_source_find(text, offset) ?? return "{}"
+    std.json.encode(info)
+}
