@@ -155,6 +155,7 @@ pub enum EditorQuery {
     Tokens { range: Option<Range> }
     Actions { range: Range }
     FixAll
+    Format
 }
 
 pub enum EditorResult {
@@ -168,6 +169,7 @@ pub enum EditorResult {
     Renamed(WorkspaceEdit)
     Tokens(SemanticTokens)
     Actions(Vec<CodeAction>)
+    Formatted(Vec<TextEdit>)
     Refused(str)
     Empty
 }
@@ -196,6 +198,7 @@ priv fn editor_reply(move id: RpcId, move result: EditorResult) -> RpcResponse {
         .Renamed(edit) => rpc_ok(id, std.json.encode<WorkspaceEdit>(edit))
         .Tokens(tokens) => rpc_ok(id, std.json.encode<SemanticTokens>(tokens))
         .Actions(items) => rpc_ok(id, std.json.encode<Vec<CodeAction>>(items))
+        .Formatted(edits) => rpc_ok(id, std.json.encode<Vec<TextEdit>>(edits))
         .Refused(message) => rpc_err(id, ERR_REQUEST_FAILED, message)
         .Signature(.None) | .Prepared(.None) | .Empty => rpc_ok_null(id)
     }
@@ -225,6 +228,9 @@ priv fn editor_request(mut s: Server, move id: RpcId, method: str, raw: str) -> 
         if only.is_empty() || only.contains("quickfix") { (p.text_document.uri, EditorQuery.Actions { range: p.range }) }
         else if asks_fix_all(only) { (p.text_document.uri, EditorQuery.FixAll) }
         else { return send_event(encode_rpc_response(rpc_ok(id, "[]"))) }
+    } else if method == "textDocument/formatting" {
+        let p = std.json.decode<DocumentSymbolParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid formatting request")
+        (p.text_document.uri, EditorQuery.Format)
     } else if method == "textDocument/rename" {
         let p = std.json.decode<RenameParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid rename request")
         (p.text_document.uri, EditorQuery.Rename { position: p.position, new_name: p.new_name })

@@ -1,0 +1,21 @@
+namespace demo
+
+pub struct Tray { pub n: u64, pub label: str }
+
+pub fn count(t: Tray) -> u64 { t.n }
+
+pub fn run() -> u64 {
+    let t = Tray { n: 1, label: "tea" }
+    count($0mut t)
+}
+=== Remove mut
+namespace demo
+
+pub struct Tray { pub n: u64, pub label: str }
+
+pub fn count(t: Tray) -> u64 { t.n }
+
+pub fn run() -> u64 {
+    let t = Tray { n: 1, label: "tea" }
+    count(t)
+}

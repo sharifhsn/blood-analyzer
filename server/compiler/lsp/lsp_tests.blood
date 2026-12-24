@@ -2021,7 +2021,7 @@ test "editor requests negotiate the legend and reject cancelled or malformed edi
     let s = Server.new("test")
     let host = lsp_test_host()
     let init = lsp_test_step(mut s, mut host, r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}"#)
-    for key in ["signatureHelpProvider", "semanticTokensProvider", "documentHighlightProvider", "renameProvider", "codeActionProvider", "typeDefinitionProvider", "implementationProvider", "callHierarchyProvider", "selectionRangeProvider"] {
+    for key in ["signatureHelpProvider", "semanticTokensProvider", "documentHighlightProvider", "renameProvider", "codeActionProvider", "typeDefinitionProvider", "implementationProvider", "callHierarchyProvider", "selectionRangeProvider", "documentFormattingProvider"] {
         assert init[0].contains(key)
     }
     let _ = lsp_test_step(mut s, mut host, r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#)

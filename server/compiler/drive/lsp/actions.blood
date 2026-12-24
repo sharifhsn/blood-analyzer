@@ -124,11 +124,20 @@ priv fn lsp_fix_all(be: LspBackend, doc: blood.lsp.OpenDoc) -> Vec<blood.lsp.Cod
     [lsp_join_fixes(doc, fixes, "Fix all in this file", blood.lsp.FIX_ALL_KIND, be.encoding)]
 }
 
+/// Where a diagnostic's fixes are offered. The compiler marks the argument after `mut` or `move`,
+/// while a reader points at the marker.
+priv fn lsp_fix_start(doc: blood.lsp.OpenDoc, diag: blood.lsp.Diagnostic, enc: blood.lsp.PositionEncoding) -> blood.lsp.Position {
+    if diag.code != .Some("convention_mismatch") { return diag.range.start.clone() }
+    let lo = blood.lsp.range_to_span(doc.index, doc.text, diag.range, enc).lo
+    let marker = lsp_marker_before(doc.text, lo) ?? return diag.range.start.clone()
+    doc.index.offset_to_position(doc.text, marker.lo, enc)
+}
+
 priv fn lsp_actions(be: LspBackend, doc: blood.lsp.OpenDoc, range: blood.lsp.Range) -> Vec<blood.lsp.CodeAction> {
     let items = be.diagnostics.get_view_str(doc.uri) ?? return []
     let out: Vec<blood.lsp.CodeAction> = []
     for diag in items.view_of() {
-        if blood.lsp.compare_positions(diag.range.start, range.end) is .Greater ||
+        if blood.lsp.compare_positions(lsp_fix_start(doc, diag, be.encoding), range.end) is .Greater ||
             blood.lsp.compare_positions(diag.range.end, range.start) is .Less { continue }
         if lsp_quick_fix(be, doc, diag) is .Some(action) { out.push(action) }
         for action in lsp_text_fixes(be.defs, doc, diag, be.encoding) { out.push(action.clone()) }
@@ -180,5 +189,6 @@ priv fn lsp_editor_query(
         .Tokens { range } => .Tokens(lsp_semantic_tokens(be, doc, range))
         .Actions { range } => .Actions(lsp_actions(be, doc, range))
         .FixAll => .Actions(lsp_fix_all(be, doc))
+        .Format => .Formatted(lsp_format(doc, enc))
     }
 }

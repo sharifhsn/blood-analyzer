@@ -3524,7 +3524,47 @@ test "lsp_backend: one action fixes every certain mistake in a file" {
         // Only one `mut` too many, so there is nothing to join.
         let last = src.find("b)\n}")?
         assert lsp_actions(be, doc, blood.lsp.ByteSpan.new(last, last).to_range(doc.index, src, be.encoding)).len() == 1
+        // The fix is offered on `mut` too, not only on the name after it.
+        let marker = last - 4
+        assert src[marker..last] == "mut " && lsp_actions(be, doc, blood.lsp.ByteSpan.new(marker, marker).to_range(doc.index, src, be.encoding)).len() == 1
     }
+}
+
+/// `text` after formatting.
+priv fn lt_format(text: str) -> str {
+    let out = ""
+    let at = 0u64
+    for e in lsp_format_edits(text) {
+        out.push(text[at..e.0.lo])
+        out.push(e.1)
+        at = e.0.hi
+    }
+    out.push(text[at..text.len()])
+    out
+}
+
+test "formatting follows the brackets" {
+    let src = "fn f(a: u64) -> u64 {\nif a > 1 {  \n      return 2\n  } else {\n\treturn a\n}\n   \n        }\n"
+    let want = "fn f(a: u64) -> u64 {\n    if a > 1 {\n        return 2\n    } else {\n        return a\n    }\n\n}\n"
+    assert lt_format(src) == want && lt_format(want) == want
+    // Line breaks stay as they are.
+    assert lt_format("fn f() {\r\ng()  \r\n}\r\n") == "fn f() {\r\n    g()\r\n}\r\n"
+}
+
+test "formatting keeps layouts that are the writer's choice" {
+    let kept = [
+        "fn f(a: bool, b: bool) {\n    if a\n        && b {\n        g()\n    }\n}\n",
+        "fn f() -> u64\n    requires true {\n    let v: Vec<u64> = [1, 2,\n                       3]\n    v.len()\n        .min(4)\n}\n",
+        "fn f(k: K) -> bool {\n    match k {\n        .A\n        | .B => true\n        // the rest\n        _ =>\n            false\n    }\n}\n",
+        "struct S {\n    a: Vec<Vec<u8>>\n    b: u8\n}\n",
+    ]
+    for text in kept { assert lt_format(text) == text }
+}
+
+test "formatting leaves strings and unfinished code alone" {
+    let text = "fn f() -> str {\n    \"one  \n  two {\n\"\n}\n"
+    assert lt_format(text) == text
+    assert lsp_format_edits("fn f() {\n  g(\n}\n").is_empty() && lsp_format_edits("fn f() {\n  g()\n").is_empty()
 }
 
 test "name fixes take the compiler's suggestion" {

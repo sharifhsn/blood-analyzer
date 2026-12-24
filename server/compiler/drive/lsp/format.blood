@@ -1,0 +1,199 @@
+/// Format Document. Blood has no formatter of its own yet, so this changes only the white space at
+/// both ends of a line: the indentation, from the brackets around it, and what trails.
+///
+/// Where a layout is the writer's choice it is kept: a condition carried over several lines and a
+/// hand-aligned list move with the statement they belong to.
+namespace blood.drive;
+
+/// One line: its text without the white space around it, and how far in it starts.
+@derive(Copy)
+priv struct FormatLine {
+    priv start: u64
+    priv lo: u64
+    priv hi: u64
+    /// Where the line ends, before its line break.
+    priv end: u64
+    priv old: u64
+    /// It starts inside a string, so nothing before `hi` may change.
+    priv fixed: bool
+    /// It ends inside a string.
+    priv open: bool
+    priv note: bool
+}
+
+/// The inside of one bracket. `inner` and `close` say where its lines and its closing bracket go.
+/// `now` and `was` are the new and old places of the statement being written there.
+@derive(Copy)
+priv struct FormatLevel {
+    priv inner: u64
+    priv close: u64
+    priv now: u64
+    priv was: u64
+    priv begun: bool
+    priv header: bool
+    priv list: bool
+    priv owner: u64
+}
+
+priv fn format_lines(text: str, ts: Vec<blood.LexToken>, n: u64) -> Vec<FormatLine> {
+    let out: Vec<FormatLine> = []
+    let start = 0u64
+    let t = 0u64
+    while start <= text.len() {
+        let end = text.find_from("\n", start) ?? text.len()
+        let next = end + 1
+        if end > start && text.byte(end - 1) == '\r' { end -= 1 }
+        while t < n && ts[t].span.hi.to_u64() <= start { t += 1 }
+        let fixed = t < n && ts[t].span.lo.to_u64() < start
+        let u = t
+        while u < n && ts[u].span.hi.to_u64() <= end { u += 1 }
+        let open = u < n && ts[u].span.lo.to_u64() < end && ts[u].span.hi.to_u64() > end
+        let lo = start
+        let old = 0u64
+        while lo < end && (text.byte(lo) == ' ' || text.byte(lo) == '\t') {
+            old += if text.byte(lo) == '\t' { 4 } else { 1 }
+            lo += 1
+        }
+        let hi = end
+        while hi > lo && lsp_is_hspace(text.byte(hi - 1)) { hi -= 1 }
+        out.push(FormatLine { start, lo, hi, end, old, fixed, open, note: text[lo..hi].starts_with("//") })
+        start = next
+    }
+    out
+}
+
+priv fn format_word_ahead(body: str, words: Vec<str>) -> bool {
+    for word in words {
+        if body.starts_with(word) && (body.len() == word.len() || !lsp_is_ident_byte(body.byte(word.len()))) { return true }
+    }
+    false
+}
+
+/// Whether a line that begins like this carries on the statement above. Some beginnings are only a
+/// carry-over when the line is also further in, as `else` and a pattern after `|` are.
+priv fn format_carries_on(body: str, further_in: bool) -> bool {
+    if body.len() > 1 && body.byte(0) == '.' {
+        let b = body.byte(1)
+        return b == '_' || (b >= 'a' && b <= 'z')
+    }
+    for op in ["&&", "||", "==", "!=", "<=", ">=", "??", "->", "=>", "+ ", "- ", "* ", "/ ", "% ", "^ ", "& "] {
+        if body.starts_with(op) { return true }
+    }
+    if !further_in { return false }
+    body.starts_with("| ") || format_word_ahead(body, ["else", "catch", "where", "needs", "fails", "requires", "ensures", "from", "as", "in", "is"])
+}
+
+/// Whether a line whose last word is `ts[t]` leaves its statement unfinished.
+priv fn format_unfinished(text: str, token: blood.LexToken) -> bool {
+    let lo = token.span.lo.to_u64()
+    let word = text[lo..token.span.hi.to_u64()]
+    // `Vec<u8>` ends in a bracket, `a >` in an operator.
+    if word == ">" || word == "<" { return lo > 0 && text.byte(lo - 1) == ' ' }
+    for op in ["&&", "||", "==", "!=", "<=", ">=", "??", "->", "=>", "=", "+", "-", "*", "/", "%", "^", "&", "|", "in", "return"] {
+        if word == op { return true }
+    }
+    false
+}
+
+/// Whether a `{` at the end of this statement opens its body, even from a line that carries it on.
+priv fn format_has_body(body: str) -> bool {
+    let at = if body.starts_with("} else ") { 7u64 } else { 0u64 }
+    let rest = body[at..body.len()].clone()
+    loop {
+        let cut = for word in ["pub ", "priv ", "linear ", "extern ", "unsafe "] { if rest.starts_with(word) { break word.len() } } else { 0u64 }
+        if cut == 0 { break }
+        rest = rest[cut..rest.len()].clone()
+    }
+    format_word_ahead(rest, ["if", "while", "for", "match", "fn", "test", "impl", "trait", "struct", "enum", "let", "loop", "service", "layer"])
+}
+
+/// The edits that format `text`, first to last. Empty when it does not lex or its brackets do not
+/// pair up, since the indentation is then a guess.
+priv fn lsp_format_edits(text: str) -> Vec<(blood.lsp.ByteSpan, str)> {
+    let ts = blood.parse_lex(text) ?? return []
+    let n = if ts.is_empty() { 0 } else { ts.len() - 1 }
+    let lines = format_lines(text, ts, n)
+    // The next line of code after each line, or the line count.
+    let after = [lines.len() for _ in lines]
+    let seen = lines.len()
+    for back in 0..lines.len() {
+        let i = lines.len() - 1 - back
+        after[i] = seen
+        if lines[i].hi > lines[i].lo && !lines[i].note { seen = i }
+    }
+    let out: Vec<(blood.lsp.ByteSpan, str)> = []
+    let levels: Vec<FormatLevel> = [FormatLevel { inner: 0, close: 0, now: 0, was: 0, begun: false, header: false, list: false, owner: 0 }]
+    let brackets: Vec<str> = []
+    let t = 0u64
+    let unfinished = false
+    for i in 0..lines.len() {
+        let line = lines[i]
+        if line.lo == line.hi && !line.fixed {
+            if line.end > line.start && !line.open { out.push((blood.lsp.ByteSpan.new(line.start, line.end), "")) }
+            continue
+        }
+        let body = text[line.lo..line.hi]
+        let now = levels[levels.len() - 1].now
+        if !line.fixed {
+            let closes: Option<u64> = .None
+            while t < n && ts[t].span.lo.to_u64() < line.hi {
+                let word = text[ts[t].span.lo.to_u64()..ts[t].span.hi.to_u64()]
+                if !lsp_closes(word) { break }
+                if !format_pairs(mut brackets, word) { return [] }
+                closes = .Some(levels[levels.len() - 1].close)
+                let _ = levels.pop() ?? return []
+                t += 1
+            }
+            let top = levels[levels.len() - 1]
+            let look = if !line.note { body.clone() } else if after[i] < lines.len() { text[lines[after[i]].lo..lines[after[i]].hi].clone() } else { "" }
+            let carried = top.begun && (unfinished || format_carries_on(look, line.old > top.was))
+            now = if closes is .Some(at) { at }
+                else if top.list && line.old > top.owner { top.close + line.old - top.owner }
+                else if carried { if line.old > top.was { top.now + line.old - top.was } else { top.now + 4 } }
+                else { top.inner }
+            if closes is .None && !carried && !line.note {
+                let k = levels.len() - 1
+                levels[k].now = now
+                levels[k].was = line.old
+                levels[k].begun = true
+                levels[k].header = format_has_body(body)
+            }
+            if now != line.old || line.lo - line.start != now || text[line.start..line.lo].contains("\t") {
+                out.push((blood.lsp.ByteSpan.new(line.start, line.lo), std.text.repeat(" ", now)))
+            }
+        }
+        if line.end > line.hi && !line.open { out.push((blood.lsp.ByteSpan.new(line.hi, line.end), "")) }
+        while t < n && ts[t].span.lo.to_u64() < line.hi {
+            let word = text[ts[t].span.lo.to_u64()..ts[t].span.hi.to_u64()]
+            if lsp_opens(word) {
+                let top = levels[levels.len() - 1]
+                let base = now
+                let owner = line.old
+                if top.begun && now != top.now {
+                    // The line carries a statement on. Its body lines up with the statement or with
+                    // this line, whichever it does already.
+                    let inside = if after[i] < lines.len() { lines[after[i]].old } else { 0 }
+                    if inside != line.old + 4 && (inside == top.was + 4 || (top.header && word == "{")) { base = top.now; owner = top.was }
+                }
+                brackets.push(word.clone())
+                levels.push(FormatLevel { inner: base + 4, close: base, now: base + 4, was: 0, begun: false, header: false, list: word != "{", owner })
+            } else if lsp_closes(word) {
+                if !format_pairs(mut brackets, word) { return [] }
+                let _ = levels.pop() ?? return []
+            }
+            if !line.note { unfinished = format_unfinished(text, ts[t]) }
+            t += 1
+        }
+    }
+    if brackets.is_empty() { out } else { [] }
+}
+
+/// Take the bracket that `close` pairs with. False when it is another kind, or there is none.
+priv fn format_pairs(mut open: Vec<str>, close: str) -> bool {
+    let last = open.pop() ?? return false
+    (last == "(" && close == ")") || (last == "[" && close == "]") || (last == "{" && close == "}")
+}
+
+priv fn lsp_format(doc: blood.lsp.OpenDoc, enc: blood.lsp.PositionEncoding) -> Vec<blood.lsp.TextEdit> {
+    [blood.lsp.TextEdit { range: e.0.to_range(doc.index, doc.text, enc), new_text: e.1.clone() } for e in lsp_format_edits(doc.text)]
+}
