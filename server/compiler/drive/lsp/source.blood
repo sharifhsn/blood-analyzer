@@ -122,6 +122,13 @@ pub fn lsp_source_fixes(text: str, code: str, message: str, start: u64, end: u64
     std.json.encode(out)
 }
 
+/// Format Document for a single source: the edits, first to last, as a JSON list. Offsets are UTF-8
+/// bytes into `text`, before any edit. Empty when nothing changes or a bracket is missing.
+pub fn lsp_source_format(text: str) -> str {
+    let out: Vec<LspSourceEdit> = [LspSourceEdit { title: "Format", start: e.0.lo, end: e.0.hi, text: e.1.clone() } for e in lsp_format_edits(text)]
+    std.json.encode(out)
+}
+
 /// Expand Selection for a single source: `[start, end]` pairs in UTF-8 bytes, smallest first.
 pub fn lsp_source_selection(text: str, offset: u64) -> str {
     if offset > text.len() || !text.is_char_boundary(offset) { return "[]" }

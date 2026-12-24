@@ -95,6 +95,11 @@ priv fn format_unfinished(text: str, token: blood.LexToken) -> bool {
     false
 }
 
+priv fn format_joins(text: str, token: blood.LexToken) -> bool {
+    let word = text[token.span.lo.to_u64()..token.span.hi.to_u64()]
+    word == "&&" || word == "||"
+}
+
 /// Whether a `{` at the end of this statement opens its body, even from a line that carries it on.
 priv fn format_has_body(body: str) -> bool {
     let at = if body.starts_with("} else ") { 7u64 } else { 0u64 }
@@ -148,9 +153,11 @@ priv fn lsp_format_edits(text: str) -> Vec<(blood.lsp.ByteSpan, str)> {
             let top = levels[levels.len() - 1]
             let look = if !line.note { body.clone() } else if after[i] < lines.len() { text[lines[after[i]].lo..lines[after[i]].hi].clone() } else { "" }
             let carried = top.begun && (unfinished || format_carries_on(look, line.old > top.was))
+            // `a &&` with the next condition level below it is a layout people choose.
+            let level = t > 0 && line.old == top.was && format_joins(text, ts[t - 1])
             now = if closes is .Some(at) { at }
                 else if top.list && line.old > top.owner { top.close + line.old - top.owner }
-                else if carried { if line.old > top.was { top.now + line.old - top.was } else { top.now + 4 } }
+                else if carried { if line.old > top.was { top.now + line.old - top.was } else if level { top.now } else { top.now + 4 } }
                 else { top.inner }
             if closes is .None && !carried && !line.note {
                 let k = levels.len() - 1
