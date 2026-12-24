@@ -79,7 +79,7 @@
           "type": "boolean",
           "scope": "resource",
           "default": false,
-          "description": "Show possible mutations, returned borrows, effects and preconditions beside function declarations. Limit 48 declarations per request."
+          "description": "Show what a function may change beside its declaration, and what its result may borrow when the signature does not say. Limit 48 declarations per request."
         }
       }
     },

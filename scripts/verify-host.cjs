@@ -58,7 +58,7 @@ exports.run=async()=>{
     assert(await vscode.workspace.applyEdit(extra))
     await until('mutation and effect hints',async()=>{
       const hints=await vscode.commands.executeCommand('vscode.executeInlayHintProvider',file,new vscode.Range(0,0,doc.lineCount-1,0))
-      return hints.some(h=>h.label.includes('may change inbox.reads')) && hints.some(h=>h.label.includes('needs std.sys.Stdio'))
+      return hints.some(h=>h.label.includes('may change inbox.reads')) && !hints.some(h=>h.label.includes('needs '))
     })
   }
   await vscode.commands.executeCommand('workbench.action.files.revert')

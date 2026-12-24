@@ -16,7 +16,7 @@ pub fn record(mut inbox: Inbox) {
 
 The compiler can show what a function reads, what it might change and which inputs a returned view can borrow. Hovers show declared effects and preconditions where available. Missing summaries mean the data is unavailable. Deep projections may contain numbered fields such as `#0`.
 
-**Blood Analyzer: Inspect Function** opens hover at the cursor. **Show Server Status** lists active projects and executable paths. **Restart Server** reloads the current projects. Enable `bloodAnalyzer.functionHints` to display compact mutation, borrow, effect and precondition summaries beside function declarations. VS Code’s inlay hint settings control overall visibility.
+**Blood Analyzer: Inspect Function** opens hover at the cursor. **Show Server Status** lists active projects and executable paths. **Restart Server** reloads the current projects. Enable `bloodAnalyzer.functionHints` to show what a function may change beside its declaration, and what its result may borrow when the signature does not say. VS Code’s inlay hint settings control overall visibility.
 
 Use a trusted local folder and disable other Blood language servers to avoid duplicate suggestions. For an offline setup, set `bloodAnalyzer.serverPath` in user settings to the absolute path of a compatible **blood** executable supporting `blood lsp`. Features depend on that build. The bundled release is based on Blood 0.0.22. macOS downloads are not notarized.
 

@@ -14,6 +14,7 @@
 - Completion shows the written type and docs of fields and variants.
 - Signature help works while you type a call on a chained field or a call result, and for `impl` methods.
 - Hover on `?` lists the errors the call can fail with.
+- Function hints show what a function may change, and no longer repeat the `needs`, `fails`, `requires` and `from` clauses beside them.
 - Edits refresh faster, including new functions in a project that `blood check` has already checked.
 
 ## 0.1.3

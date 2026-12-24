@@ -54,7 +54,7 @@ These are possible accesses reported by the compiler. Missing information can al
 code --install-extension sharifhsn.blood-analyzer
 ```
 
-Enable `bloodAnalyzer.functionHints` for inline summaries. Disable other Blood language servers if you see duplicate results. The extension verifies the server archive’s SHA-256 digest and keeps the compiler in its own storage. [Offline setup and commands](vscode/README.md) · [Download the VSIX](https://github.com/sharifhsn/blood-analyzer/releases/download/v0.1.3/blood-analyzer-0.1.3.vsix)
+Enable `bloodAnalyzer.functionHints` to see what each function may change beside its declaration. Disable other Blood language servers if you see duplicate results. The extension verifies the server archive’s SHA-256 digest and keeps the compiler in its own storage. [Offline setup and commands](vscode/README.md) · [Download the VSIX](https://github.com/sharifhsn/blood-analyzer/releases/download/v0.1.3/blood-analyzer-0.1.3.vsix)
 
 <details>
 <summary>VS Code quick fixes and screenshots</summary>

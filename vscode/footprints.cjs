@@ -3,17 +3,17 @@
 function summarize(text) {
   const sig = text.match(/^`{3,}blood\n([\s\S]+?)\n`{3,}/)
   if (!sig || !/\bfn\s/.test(sig[1])) return []
+  // Effects and contracts are always written in the signature, so repeating them adds nothing.
   const result = []
-  for (const effect of sig[1].matchAll(/\b(needs|fails)\s*\{([^{}]+)\}/g)) {
-    result.push(effect[1]+' '+effect[2].trim().replace(/\s+/g,' '))
-  }
-  const contract = sig[1].match(/\brequires\s+(.+)$/)
-  if (contract) result.push('requires '+contract[1])
+  const from = sig[1].match(/\bfrom\s*\{([^{}]+)\}/)
+  const written = from ? from[1].split(',').map(name => name.trim()) : []
   const end = text.slice(sig[0].length).split('\n\n')
   for (let i=end.length-1; i>=0; --i) {
     const row = end[i].match(/^\*\*(May change|May read|Result may borrow)\*\* (`[^`\n]+`(?:, `[^`\n]+`)*(?:, …)?)$/)
     if (!row) break
-    if (row[1]!=='May read') result.unshift((row[1]==='May change'?'may change ':'may borrow ')+row[2].replaceAll('`',''))
+    const names = row[2].replaceAll('`','').split(', ')
+    if (row[1]==='May change') result.unshift('may change '+names.join(', '))
+    if (row[1]==='Result may borrow' && !names.every(name => written.includes(name))) result.unshift('may borrow '+names.join(', '))
   }
   return result
 }
