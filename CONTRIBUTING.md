@@ -22,14 +22,14 @@ Small fixes and regression tests are welcome. For a bigger change, describe the 
 
 ## Native server
 
-Install Git 2.23+, Python 3.9+, curl and tar. Use Xcode Command Line Tools on Apple Silicon or Clang 16+ on Linux x86-64 or ARM64. See [Blood’s platform requirements](https://github.com/anomalyco/blood/tree/aca318dd3399d2e5fd63f1c4ac201eb34419c615#get-started).
+Install Git 2.23+, Python 3.9+, curl and tar. Use Xcode Command Line Tools on Apple Silicon or Clang 16+ on Linux x86-64 or ARM64. See [Blood’s platform requirements](https://github.com/anomalyco/blood/tree/37743b769c9addf5c6ed0357caede6d6e8979992#get-started).
 
 ```sh
 git switch -c my-change
 ./scripts/server test -k 'recover completion scopes'
 ```
 
-The first run fetches [upstream Blood](server/upstream). If you do not have Blood 0.0.20 on PATH, it downloads the [official release](https://github.com/anomalyco/blood/releases/tag/v0.0.20), checks the SHA-256 digest and unpacks it under `local/`. The first build can take several minutes. Later runs reuse the checkout, toolchain and incremental store.
+The first run fetches [upstream Blood](server/upstream). If you do not have Blood 0.0.21 on PATH, it downloads the [official release](https://github.com/anomalyco/blood/releases/tag/v0.0.21), checks the SHA-256 digest and unpacks it under `local/`. The first build can take several minutes. Later runs reuse the checkout, toolchain and incremental store.
 
 Edit **server/compiler/**. Find an adjacent [backend test](server/compiler/drive/lsp/lsp_tests.blood) or [protocol test](server/compiler/lsp/lsp_tests.blood). Run a focused test with `-k` as you iterate.
 

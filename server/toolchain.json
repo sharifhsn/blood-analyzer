@@ -1,8 +1,8 @@
 {
   "archives": {
-    "linux-arm64": "0a743a752bc9577bb88f3b4a73ca159025f5397d893754c868adaec1799b280c",
-    "linux-x86_64": "84c56ebaf9043debfb346ecb1e1463bfe58f95ad533884f2b26b890d7d7d91c7",
-    "macos-arm64": "37dc883a2d77a5331526331da3afc10ed796ebaae739c5d676e05614f3cd4d92"
+    "linux-arm64": "6b64e1616218c160e4d42788cf559bff881f454b457e60e7df96f60ffa298870",
+    "linux-x86_64": "d04da5052614a835d88a8b8f8e6a49d1a0351bdb8d20b0428f71d397247ab53c",
+    "macos-arm64": "6e9ab48ee402bbec2d22ac5fcf414ab01d2fe5faec5a52c6204df1d299245f5a"
   },
-  "version": "0.0.20"
+  "version": "0.0.21"
 }

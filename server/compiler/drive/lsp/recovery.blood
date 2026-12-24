@@ -112,7 +112,7 @@ priv fn lsp_issue_groups(issue: blood.query.QueryIssue) -> Option<Vec<blood.driv
         }
         return .Some(groups)
     }
-    .Some(blood.diag.analyzer_diagnostic_groups(move fault))
+    .Some(blood.diag.diagnostic_groups(move fault))
 }
 
 /// Keep only diagnostics justified by the current query result. Even if a
