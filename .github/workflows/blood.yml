@@ -8,6 +8,10 @@ on:
         description: Publish a passing update to GitHub
         type: boolean
         default: false
+      features:
+        description: Release the changelog's Unreleased section on the current Blood version
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -26,8 +30,9 @@ jobs:
       - id: detect
         env:
           GH_TOKEN: ${{ github.token }}
+          FEATURES: ${{ inputs.features && '--features' || '' }}
         run: |
-          plan=$(scripts/update-blood.py plan)
+          plan=$(scripts/update-blood.py plan $FEATURES)
           echo "candidate=$plan" >> "$GITHUB_OUTPUT"
           if [[ -z "$plan" ]]; then echo "Already current" >> "$GITHUB_STEP_SUMMARY"; fi
   build:

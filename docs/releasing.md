@@ -35,6 +35,8 @@ Run the packager with **both** platforms present. It writes the two archives, pi
 
 [Follow Blood releases](../.github/workflows/blood.yml) checks the latest stable Anomaly release every four hours. A manual run defaults to a dry run. It skips versions already packaged according to `vscode/package.json`. The source pin in `server/upstream` can advance before a release finishes.
 
+To release new features on the Blood version that is already packaged, list them under `## Unreleased` in the [changelog](../vscode/CHANGELOG.md) and run the workflow by hand with **features** selected. The release takes that section as its notes and raises the minor version. If a new Blood version arrives first, its scheduled update includes them.
+
 The detector pins the commit and SHA-256 digests. Each runner applies the same three-way update to tracked compiler overrides. A conflict, changed release digest, failed test or concurrent change to main stops publication. Resolve any conflicts in the tracked source and update the compiler pins before retrying. Do not change the packaged version by hand to silence a failed run.
 
 On success, the workflow builds both native archives and regenerates the editor and installer hashes. The publish job checks out the same revision, verifies the source trees and packages, and pushes one commit and tag together. It creates a GitHub release from those assets. A successful release job triggers VS Code publication. A dry run or a check with no new release skips it.

@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = "anomalyco/blood"
 TARGETS = ("linux-arm64", "linux-x86_64", "macos-arm64")
 MODULES = ("compiler/lsp/", "compiler/drive/lsp/")
+UNRELEASED = "## Unreleased\n"
 
 
 def version(value):
@@ -103,6 +104,32 @@ def port(old, new):
                 path.write_bytes(data)
 
 
+def release_number(previous, changelog):
+    # Features waiting in the changelog raise the minor number. A plain Blood update raises the patch.
+    major, minor, patch = version(previous)
+    return f"{major}.{minor+1}.0" if UNRELEASED in changelog else f"{major}.{minor}.{patch+1}"
+
+
+def release_changelog(changelog, release, compiler, moved):
+    updated = f"Updated the native server and standard library to Blood {compiler}.\n"
+    if UNRELEASED in changelog:
+        return changelog.replace(UNRELEASED, f"## {release}\n" + (f"\n{updated}" if moved else ""), 1)
+    if not changelog.startswith("# Changelog\n"):
+        raise ValueError("Expected the changelog to start with its title")
+    return changelog.replace("# Changelog\n", f"# Changelog\n\n## {release}\n\n{updated}", 1)
+
+
+def feature_plan(package, manifest, revision, changelog):
+    # Release waiting features on the Blood version that is already packaged.
+    if UNRELEASED not in changelog:
+        raise ValueError("The changelog has no Unreleased section")
+    if manifest["version"] != package["bloodVersion"]:
+        raise ValueError("Finish the Blood update first")
+    plan = dict(version=manifest["version"], revision=revision, archives=manifest["archives"])
+    validate(plan)
+    return plan
+
+
 def replace(file, old, new, count=-1):
     path = ROOT / file
     text = path.read_text()
@@ -119,7 +146,10 @@ def candidate(plan, package):
     old = json.loads(manifest.read_text())
     compiler = plan["version"]
     revision = plan["revision"]
-    if version(compiler) < version(old["version"]) or version(compiler) <= version(package["bloodVersion"]):
+    changelog = (ROOT / "vscode/CHANGELOG.md").read_text()
+    moved = version(compiler) > version(package["bloodVersion"])
+    if version(compiler) < version(old["version"]) or not moved and (
+            version(compiler) < version(package["bloodVersion"]) or UNRELEASED not in changelog):
         raise ValueError("Refusing a downgrade or repeat release")
     if version(compiler) == version(old["version"]):
         if old_pin != revision or old["archives"] != plan["archives"]:
@@ -131,8 +161,7 @@ def candidate(plan, package):
     upstream.write_text(revision + "\n")
     manifest.write_text(json.dumps(dict(version=compiler, archives=plan["archives"]), indent=2, sort_keys=True) + "\n")
     previous = package["version"]
-    major, minor, patch = version(previous)
-    release = f"{major}.{minor}.{patch+1}"
+    release = release_number(previous, changelog)
     for file in ("vscode/package.json", "vscode/package-lock.json"):
         replace(file, f'"version": "{previous}"', f'"version": "{release}"', 2 if "lock" in file else 1)
     for file in ("zed/Cargo.toml", "zed/extension.toml"):
@@ -141,7 +170,7 @@ def candidate(plan, package):
             f'name = "blood_analyzer"\nversion = "{release}"')
     replace("scripts/blood-analyzer", f"Blood Analyzer {previous}", f"Blood Analyzer {release}")
     replace("vscode/package.json", f'"bloodVersion": "{package["bloodVersion"]}"', f'"bloodVersion": "{compiler}"')
-    replace("vscode/CHANGELOG.md", "# Changelog\n", f"# Changelog\n\n## {release}\n\nUpdated the native server and standard library to Blood {compiler}.\n", 1)
+    (ROOT / "vscode/CHANGELOG.md").write_text(release_changelog(changelog, release, compiler, moved))
     for file in ("README.md", "vscode/README.md", "zed/README.md"):
         path = ROOT / file
         text = path.read_text().replace(f"/v{previous}/", f"/v{release}/").replace(f"/tag/v{previous})", f"/tag/v{release})").replace(f"-{previous}.", f"-{release}.")
@@ -155,9 +184,15 @@ def candidate(plan, package):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("plan", "apply"))
+    parser.add_argument("--features", action="store_true",
+                        help="plan a release of the changelog's Unreleased section on the current Blood version")
     args = parser.parse_args()
     package = json.loads((ROOT / "vscode/package.json").read_text())
-    if args.command == "plan":
+    if args.command == "plan" and args.features:
+        print(json.dumps(feature_plan(package, json.loads((ROOT / "server/toolchain.json").read_text()),
+                                      (ROOT / "server/upstream").read_text().strip(),
+                                      (ROOT / "vscode/CHANGELOG.md").read_text()), separators=(",", ":")))
+    elif args.command == "plan":
         latest = api("releases/latest")
         tag = latest["tag_name"]
         if not tag.startswith("v") or version(tag[1:]) <= version(package["bloodVersion"]):

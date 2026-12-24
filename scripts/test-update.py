@@ -38,6 +38,28 @@ class Update(unittest.TestCase):
             with self.assertRaises(ValueError):
                 merge(b'old', b'ours', None, tmp)
 
+    def test_features_raise_the_minor_number(self):
+        number, notes = update['release_number'], update['release_changelog']
+        plain = '# Changelog\n\n## 0.1.3\n\nOld.\n'
+        waiting = '# Changelog\n\n## Unreleased\n\n- New.\n\n## 0.1.3\n\nOld.\n'
+        self.assertEqual(number('0.1.3', plain), '0.1.4')
+        self.assertEqual(number('0.1.3', waiting), '0.2.0')
+        self.assertEqual(notes(waiting, '0.2.0', '0.0.22', False), waiting.replace('Unreleased', '0.2.0'))
+        both = notes(waiting, '0.2.0', '0.0.23', True)
+        self.assertIn('## 0.2.0\n\nUpdated the native server and standard library to Blood 0.0.23.\n\n- New.', both)
+        self.assertNotIn('Unreleased', both)
+        self.assertTrue(notes(plain, '0.1.4', '0.0.23', True).startswith(
+            '# Changelog\n\n## 0.1.4\n\nUpdated the native server and standard library to Blood 0.0.23.\n\n## 0.1.3'))
+
+    def test_feature_release_keeps_the_packaged_blood(self):
+        plan = update['feature_plan']
+        manifest = dict(version='0.0.22', archives={t: '1' * 64 for t in update['TARGETS']})
+        waiting = '# Changelog\n\n## Unreleased\n\n- New.\n'
+        self.assertEqual(plan(dict(bloodVersion='0.0.22'), manifest, 'a' * 40, waiting)['version'], '0.0.22')
+        for package, changelog in [(dict(bloodVersion='0.0.21'), waiting), (dict(bloodVersion='0.0.22'), '# Changelog\n')]:
+            with self.assertRaises(ValueError):
+                plan(package, manifest, 'a' * 40, changelog)
+
 
 if __name__ == '__main__':
     unittest.main()
