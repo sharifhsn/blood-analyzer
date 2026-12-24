@@ -61,6 +61,14 @@ priv fn lsp_short_name(ns: str, name: str) -> str {
     if rest.contains(".") { name.clone() } else { rest }
 }
 
+/// The name in "x is not bound", at the start of `span`: the span of a call includes its arguments.
+priv fn lsp_unbound_span(text: str, span: blood.lsp.ByteSpan, message: str) -> Option<blood.lsp.ByteSpan> {
+    let hi = span.lo
+    while hi < span.hi && (lsp_is_ident_byte(text.byte(hi)) || text.byte(hi) == '.') { hi += 1 }
+    if hi == span.lo || !message.contains("${text[span.lo..hi]} is not bound") { return .None }
+    .Some(blood.lsp.ByteSpan.new(span.lo, hi))
+}
+
 /// The place to change, and each name the compiler offers for it.
 priv fn lsp_name_edit(text: str, span: blood.lsp.ByteSpan, code: str, message: str, ns: str) -> Option<(blood.lsp.ByteSpan, Vec<str>)> {
     let names = lsp_suggested_names(message)
@@ -72,16 +80,45 @@ priv fn lsp_name_edit(text: str, span: blood.lsp.ByteSpan, code: str, message: s
         return .Some((lsp_method_use(text, span, message[lo..hi].clone()) ?? return .None, names))
     }
     if code != "unbound_name" { return .None }
-    let written = text[span.lo..span.hi]
-    if written == "" || !message.contains("$written is not bound") { return .None }
-    .Some((span, [lsp_short_name(ns, name) for name in names]))
+    .Some((lsp_unbound_span(text, span, message) ?? return .None, [lsp_short_name(ns, name) for name in names]))
+}
+
+/// The parameter or variable declared above `off` in the same function whose name is closest to
+/// `word`. `None` when nothing is close, or when two names are equally close.
+priv fn lsp_near_local(ts: Vec<blood.LexToken>, word: str, off: u64) -> Option<str> {
+    if word.contains(".") { return .None }
+    let names: Vec<str> = []
+    for i in 1..ts.len() {
+        let t = ts[i]
+        if t.span.lo.to_u64() >= off { break }
+        if ts[i - 1].text == "fn" || ts[i - 1].text == "test" { names.clear(); continue }
+        if t.text == "" || !lsp_is_ident_byte(t.text.byte(0)) || names.contains(t.text) { continue }
+        let marked = ts[i - 1].text == "mut" || ts[i - 1].text == "move" || ts[i - 1].text == "(" || ts[i - 1].text == ","
+        let parameter = marked && i + 1 < ts.len() && ts[i + 1].text == ":"
+        if ts[i - 1].text == "let" || ts[i - 1].text == "for" || parameter { names.push(t.text.clone()) }
+    }
+    let cap = if word.len() <= 2 { return .None } else if word.len() <= 5 { 1u64 } else { 2u64 }
+    let best: Option<str> = .None
+    let best_dist = cap + 1
+    for name in names {
+        let dist = std.text.damerau_levenshtein(word, name, cap) ?? continue
+        if dist < best_dist { best = .Some(name.clone()); best_dist = dist }
+        else if dist == best_dist { best = .None }
+    }
+    best
 }
 
 priv fn lsp_name_fixes(doc: blood.lsp.OpenDoc, diag: blood.lsp.Diagnostic, enc: blood.lsp.PositionEncoding) -> Vec<blood.lsp.CodeAction> {
     let code = diag.code ?? return []
     if code != "unbound_name" && code != "dot_call" && code != "unknown_field" { return [] }
     let span = blood.lsp.range_to_span(doc.index, doc.text, diag.range, enc)
-    let ns = lsp_namespace_above(blood.parse_lex(doc.text) ?? return [], span.lo)
-    let (at, names) = lsp_name_edit(doc.text, span, code, diag.message, ns) ?? return []
+    let ts = blood.parse_lex(doc.text) ?? return []
+    if code == "unbound_name" && lsp_unbound_span(doc.text, span, diag.message) is .Some(at) {
+        // The compiler only suggests declarations, never the variables in scope.
+        if lsp_near_local(ts, doc.text[at.lo..at.hi].clone(), at.lo) is .Some(name) {
+            return [lsp_one_fix(doc, diag, "Change to $name", at, name, enc)]
+        }
+    }
+    let (at, names) = lsp_name_edit(doc.text, span, code, diag.message, lsp_namespace_above(ts, span.lo)) ?? return []
     [lsp_one_fix(doc, diag, "Change to $name", at, name, enc) for name in names]
 }

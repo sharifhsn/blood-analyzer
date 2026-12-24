@@ -3504,8 +3504,8 @@ test "lsp_backend: arguments and struct literals have quick fixes" {
 test "name fixes take the compiler's suggestion" {
     let std_edit = lsp_name_edit("f(std.swap)", blood.lsp.ByteSpan.new(2, 10), "unbound_name", "std.swap is not bound; did you mean std.Vec.swap or std.buf.swap or std.mem.swap?", "app")
     assert std_edit is .Some(e) && e.0 == blood.lsp.ByteSpan.new(2, 10) && e.1 == ["std.Vec.swap", "std.buf.swap", "std.mem.swap"]
-    let own = lsp_name_edit("gret()", blood.lsp.ByteSpan.new(0, 4), "unbound_name", "gret is not bound; did you mean app.greet?", "app")
-    assert own is .Some(e) && e.1 == ["greet"]
+    let own = lsp_name_edit("gret()", blood.lsp.ByteSpan.new(0, 6), "unbound_name", "rejected unbound_name: gret is not bound; did you mean app.greet?", "app")
+    assert own is .Some(e) && e.0 == blood.lsp.ByteSpan.new(0, 4) && e.1 == ["greet"]
     let method = lsp_name_edit("s.lenn()", blood.lsp.ByteSpan.new(0, 8), "dot_call", "no method `lenn` on `str` (available: `len`; did you mean `len`?)", "app")
     assert method is .Some(e) && e.0 == blood.lsp.ByteSpan.new(2, 6) && e.1 == ["len"]
     let field = lsp_name_edit("p.nmes.len()", blood.lsp.ByteSpan.new(0, 6), "unknown_field", "rejected unknown_field: no `nmes` field on demo.Panel: did you mean `names`? it has `names`", "app")
@@ -3515,12 +3515,36 @@ test "name fixes take the compiler's suggestion" {
     assert lsp_name_edit("gret()", blood.lsp.ByteSpan.new(0, 4), "unbound_name", "gret is not bound", "app") is .None
 }
 
+test "a value used after it was given away is copied where it went" {
+    let said = "use of moved value `p` (moved at expr 5) — `.clone()` `p` before moving it"
+    let src = "fn f() {\n    let p = make()\n    keep(move p)\n    look(p)\n}"
+    let edit = lsp_moved_edit(src, src.len() - 4, said)
+    assert edit is .Some(e) && src[e.1.lo..e.1.hi] == "move p" && e.2 == "p.clone()"
+    // Two places could have taken it, or it went somewhere other than an argument.
+    let twice = "fn f() {\n    look(p)\n    keep(p)\n    look(p)\n}"
+    assert lsp_moved_edit(twice, twice.len() - 4, said) is .None
+    let bound = "fn f() {\n    let q = p\n    look(p)\n}"
+    assert lsp_moved_edit(bound, bound.len() - 4, said) is .None
+}
+
+test "a misspelled variable leads to the closest one in the function" {
+    let src = "fn a(other: u64) { let coumt = 1 }\n\nfn b(limit: u64) -> u64 {\n    let count = limit\n    HERE\n}"
+    let ts = blood.parse_lex(src)?
+    let at = lt_find_byte(src, "HERE")
+    assert lsp_near_local(ts, "cuont", at) == .Some("count")
+    assert lsp_near_local(ts, "limt", at) == .Some("limit")
+    // Variables of another function, and names that are not close.
+    assert lsp_near_local(ts, "othr", at) is .None
+    assert lsp_near_local(ts, "total", at) is .None
+    assert lsp_near_local(ts, "std.swap", at) is .None
+}
+
 test "a parameter fix marks the parameter that is written or moved" {
     let src = "fn f(a: P, mut b: P) -> u64 needs { S } {\n    a.x = 1\n    b.x\n}"
     let at = lt_find_byte(src, "a.x")
     let written = lsp_param_edit(src, blood.lsp.ByteSpan.new(at, at + 3), "cannot_mutate_immutable_borrow", "param")
     assert written is .Some(e) && e.0 == "Mark parameter a as mut" && e.1 == 5 && e.2 == "mut "
-    let moved = lsp_param_edit(src, blood.lsp.ByteSpan.new(at, at + 3), "moved_read_param", "parameter 1 is a read borrow; its value is moved")
+    let moved = lsp_param_edit(src, blood.lsp.ByteSpan.new(at, at + 3), "moved_read_param", "rejected moved_read_param: cannot move out of read parameter `a`; parameter 1 is a read borrow; its value is moved into an owned result here")
     assert moved is .Some(e) && e.0 == "Mark parameter a as move" && e.1 == 5
     // The second one is marked already.
     assert lsp_param_edit(src, blood.lsp.ByteSpan.new(at, at + 3), "moved_read_param", "parameter 2 is a read borrow") is .None

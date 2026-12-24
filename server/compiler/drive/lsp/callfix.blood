@@ -75,12 +75,40 @@ priv fn lsp_field_edit(text: str, literal: blood.lsp.ByteSpan, message: str) -> 
     .Some(("Add $name", blood.lsp.ByteSpan.new(at, at), added))
 }
 
+/// Where to copy a value that is used at `off` after it was given away. `None` unless exactly one
+/// earlier argument in the function can have taken it.
+priv fn lsp_moved_edit(text: str, off: u64, message: str) -> Option<(str, blood.lsp.ByteSpan, str)> {
+    let tag = "use of moved value `"
+    let lo = (message.find(tag) ?? return .None) + tag.len()
+    let end = message.find_from("`", lo) ?? return .None
+    let name = message[lo..end].clone()
+    let ts = blood.parse_lex(text) ?? return .None
+    let found: Option<u64> = .None
+    let count = 0u64
+    for i in 1..ts.len() {
+        if ts[i].span.lo.to_u64() >= off { break }
+        if ts[i - 1].text == "fn" || ts[i - 1].text == "test" { found = .None; count = 0; continue }
+        if ts[i].text != name || ts[i - 1].text == "." || ts[i - 1].text == "let" { continue }
+        // `p.width` reads, `p: Panel` declares.
+        if i + 1 < ts.len() && (ts[i + 1].text == "." || ts[i + 1].text == ":") { continue }
+        count += 1
+        found = .Some(i)
+    }
+    let i = found ?? return .None
+    if count != 1 { return .None }
+    let hi = ts[i].span.hi.to_u64()
+    let start = if ts[i - 1].text == "move" { ts[i - 1].span.lo.to_u64() } else { ts[i].span.lo.to_u64() }
+    if !lsp_is_argument(text, start, hi) { return .None }
+    .Some(("Pass a clone of $name earlier", blood.lsp.ByteSpan.new(start, hi), "$name.clone()"))
+}
+
 priv fn lsp_call_fixes(doc: blood.lsp.OpenDoc, diag: blood.lsp.Diagnostic, enc: blood.lsp.PositionEncoding) -> Vec<blood.lsp.CodeAction> {
     let code = diag.code ?? return []
     let span = blood.lsp.range_to_span(doc.index, doc.text, diag.range, enc)
     let edits: Vec<(str, blood.lsp.ByteSpan, str)> = []
     if code == "convention_mismatch" { edits = lsp_convention_edits(doc.text, span, diag.message) }
     if code == "missing_struct_field" && lsp_field_edit(doc.text, span, diag.message) is .Some(edit) { edits.push(edit) }
+    if code == "use_after_move" && lsp_moved_edit(doc.text, span.lo, diag.message) is .Some(edit) { edits.push(edit) }
     if lsp_param_edit(doc.text, span, code, diag.message) is .Some(edit) { edits.push((edit.0, blood.lsp.ByteSpan.new(edit.1, edit.1), edit.2)) }
     [lsp_one_fix(doc, diag, e.0, e.1, lint_fix_eol(e.2, ws_line_ending(doc.text)), enc) for e in edits]
 }

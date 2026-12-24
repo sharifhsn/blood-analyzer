@@ -81,13 +81,16 @@ priv fn lsp_param_edit(text: str, span: blood.lsp.ByteSpan, code: str, message: 
     let params = lsp_bare_params(ts, n, span.lo)
     let row: Option<u64> = .None
     if marker == "move" {
-        // "parameter 2 is a read borrow": the message counts from one.
+        // "cannot move out of read parameter `p`; parameter 2 is a read borrow": it counts from one.
         let tag = "parameter "
-        let at = (message.find(tag) ?? return .None) + tag.len()
+        let from = 0u64
         let count = 0u64
-        while at < message.len() && message.byte(at) >= '0' && message.byte(at) <= '9' && count < 1000 {
-            count = count * 10 + (message.byte(at) - '0').to_u64()
-            at += 1
+        while count == 0 {
+            from = (message.find_from(tag, from) ?? break) + tag.len()
+            while from < message.len() && message.byte(from) >= '0' && message.byte(from) <= '9' && count < 1000 {
+                count = count * 10 + (message.byte(from) - '0').to_u64()
+                from += 1
+            }
         }
         if count > 0 && count <= params.len() { row = .Some(count - 1) }
     } else {
