@@ -112,6 +112,50 @@ priv fn lsp_call_head(ts: Vec<blood.LexToken>) -> Option<(u64, u32)> {
     .None
 }
 
+/// `f(x)?` returns early when the call fails. Name the errors that can come out of it.
+priv fn lsp_question_hover(be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Option<blood.lsp.Hover> {
+    let text = doc.text
+    if off >= text.len() || text.byte(off) != '?' { return .None }
+    if (off + 1 < text.len() && text.byte(off + 1) == '?') || (off > 0 && text.byte(off - 1) == '?') { return .None }
+    let ts = blood.parse_lex(text[0..off]) ?? return .None
+    // The lexer ends with an empty token.
+    if ts.len() < 2 || ts[ts.len() - 2].text != ")" { return .None }
+    let open = ts.len() - 1
+    let depth = 0u64
+    while open > 0 {
+        open -= 1
+        let word = ts[open].text
+        if word == ")" || word == "]" || word == "}" { depth += 1 }
+        else if word == "(" || word == "[" || word == "{" {
+            depth -= 1
+            if depth == 0 { break }
+        }
+    }
+    if open == 0 || depth != 0 { return .None }
+    let end = if ts[open - 1].text == ">" || ts[open - 1].text == ">>" { lsp_before_type_args(ts, open) } else { open }
+    if end == 0 { return .None }
+    let occ = lsp_occurrence_at(be, doc, ts[end - 1].span.lo.to_u64()) ?? return .None
+    if occ.symbol.local is .Some(_) { return .None }
+    let d = be.defs[occ.symbol.row]
+    if d.tag != "fn" { return .None }
+    let at = d.sig.find(" fails { ") ?? return .None
+    let list = d.sig[at + 9..d.sig.len()].clone()
+    let close = list.find("}") ?? return .None
+    let note = ""
+    for part in list[0..close].clone().split(",") {
+        let name = part.trim()
+        let leaf = defs_last_segment(name)
+        let names: Vec<str> = []
+        if lsp_named_type(be, lsp_namespace_of(d.display), name) is .Some(row) {
+            for v in be.defs[row].variants { names.push("$leaf.${v.name}") }
+        }
+        if names.is_empty() { names.push(leaf.clone()) }
+        for n in names { note.push(if note == "" { "**Can fail with** `$n`" } else { ", `$n`" }) }
+    }
+    let span = blood.lsp.ByteSpan.new(off, off + 1)
+    blood.lsp.build_hover(d.sig, d.doc, note, .Some(span), doc.index, text, be.encoding)
+}
+
 priv fn lsp_service_signature(d: LspDefInfo, name: str, active: u32) -> Option<blood.lsp.SignatureHelp> {
     for op in d.operations {
         if op.name == name { return lsp_signature(op.sig, op.docs, false, active) }

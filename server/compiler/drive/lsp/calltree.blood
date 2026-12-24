@@ -1,0 +1,69 @@
+/// Callers and callees, from the uses that references already collect.
+namespace blood.drive;
+
+priv fn lsp_call_item(be: LspBackend, row: u64, mut cache: Map<str, (str, blood.lsp.LineIndex)>) -> Option<blood.lsp.CallItem> needs { std.sys.Fs } {
+    let d = be.defs[row]
+    let at = lsp_def_location(be, d, mut cache) ?? return .None
+    let whole = d.clone()
+    whole.selection_span = d.span
+    let range = (lsp_def_location(be, whole, mut cache) ?? return .None).range
+    .Some(blood.lsp.CallItem {
+        name: defs_last_segment(d.display).clone(), kind: blood.lsp.def_tag_to_symbol_kind(d.tag), detail: lsp_namespace_of(d.display),
+        uri: at.uri, range, selection_range: at.range,
+    })
+}
+
+priv fn lsp_call_prepare(be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Vec<blood.lsp.CallItem> needs { std.sys.Fs } {
+    let hit = lsp_occurrence_at(be, doc, off) ?? return []
+    if hit.symbol.local is .Some(_) || be.defs[hit.symbol.row].tag != "fn" { return [] }
+    let cache: Map<str, (str, blood.lsp.LineIndex)> = Map.new()
+    [lsp_call_item(be, hit.symbol.row, mut cache) ?? return []]
+}
+
+/// The definition an editor item came from. Its file need not be open.
+priv fn lsp_call_row(be: LspBackend, uri: str, start: blood.lsp.Position, mut cache: Map<str, (str, blood.lsp.LineIndex)>) -> Option<u64> needs { std.sys.Fs } {
+    if !be.current_index { return .None }
+    let rel = lsp_rel_path(be.cfg.root, uri) ?? return .None
+    let rows = be.defs_by_path.get_cloned_str(rel) ?? return .None
+    for row in rows {
+        if lsp_def_location(be, be.defs[row], mut cache) is .Some(at) && at.range.start == start { return .Some(row) }
+    }
+    .None
+}
+
+/// Where `d` calls each function, in source order. A function passed as a value is not a call.
+priv fn lsp_calls_in(be: LspBackend, d: LspDefInfo, mut cache: Map<str, (str, blood.lsp.LineIndex)>) -> Map<u64, Vec<blood.lsp.Range>> needs { std.sys.Fs } {
+    let out: Map<u64, Vec<blood.lsp.Range>> = Map.new()
+    if d.is_upstream_std || !d.has_span { return out }
+    let (text, lines) = lsp_read_file_text(be, be.uri_by_rel, d.path, mut cache, true) ?? return out
+    let seen = Set.new<u64>()
+    for occ in d.uses {
+        if occ.declaration || occ.symbol.local is .Some(_) || occ.expr is .None || occ.span.hi >= text.len() { continue }
+        let next = text.byte(occ.span.hi)
+        if (next != '(' && next != '<') || be.defs[occ.symbol.row].tag != "fn" || !seen.insert(occ.span.lo) { continue }
+        out.push_entry<u64, blood.lsp.Range>(occ.symbol.row, occ.span.to_range(lines, text, be.encoding))
+    }
+    out
+}
+
+priv fn lsp_call_tree(be: LspBackend, uri: str, start: blood.lsp.Position, incoming: bool) -> Vec<(blood.lsp.CallItem, Vec<blood.lsp.Range>)> needs { std.sys.Fs } {
+    let cache: Map<str, (str, blood.lsp.LineIndex)> = Map.new()
+    let row = lsp_call_row(be, uri, start, mut cache) ?? return []
+    let out: Vec<(blood.lsp.CallItem, Vec<blood.lsp.Range>)> = []
+    if !incoming {
+        let calls = lsp_calls_in(be, be.defs[row], mut cache)
+        for to in calls.keys_view() {
+            // The standard library has no file in the project to show.
+            let item = lsp_call_item(be, to, mut cache) ?? continue
+            out.push((item, calls.get_cloned(to) ?? []))
+        }
+        return out
+    }
+    for i in 0..be.defs.len() {
+        let used = for occ in be.defs[i].uses { if occ.symbol.row == row && occ.symbol.local is .None { break true } } else { false }
+        if !used { continue }
+        let ranges = lsp_calls_in(be, be.defs[i], mut cache).get_cloned(row) ?? continue
+        out.push((lsp_call_item(be, i, mut cache) ?? continue, ranges))
+    }
+    out
+}

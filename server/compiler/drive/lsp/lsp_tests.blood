@@ -3412,6 +3412,56 @@ test "lsp_backend: signature help follows chained fields, calls and impl methods
     }
 }
 
+test "lsp_backend: values lead to their types, traits and types to their impls" {
+    if std.os.target_os() > 1u8 { return }
+    assert lsp_impl_parts("impl<T: demo.Show> demo.Show for demo.Row<T>") == .Some(("demo.Show", "demo.Row"))
+    assert lsp_written_return("fn f(g: u64 -> str) -> demo.Row fails { demo.Bad }") == "demo.Row"
+    assert lsp_written_return("fn f()") == ""
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+        let root = std.os.temp_dir(sse_tmp(), "blood-lsp-goto")?
+        defer { std.os.remove_all(root) ?? () }
+        lt_put("$root/package.blood", "Package { name: \"demo\" }\n")?
+        let src = "namespace demo\n\npub struct Size { pub width: u64 }\npub struct Panel { pub size: Size }\n\npub trait Measured {\n    fn total(t: Self) -> u64\n}\npub impl Measured for Panel {\n    fn total(t: Self) -> u64 { t.size.width }\n}\npub impl Measured for Size {\n    fn total(t: Self) -> u64 { t.width }\n}\n\npub fn part(p: Panel) -> Size { p.size.clone() }\n\npub fn load(panel: Panel) -> u64 {\n    let inner = part(panel)\n    inner.width + panel.size.width\n}\n"
+        lt_put("$root/main.blood", src)?
+        let uri = blood.lsp.path_to_uri("$root/main.blood")?
+        let be = lsp_backend_new(LspBackendConfig { root: root.clone(), identity: k2r_identity()? })
+        defer lsp_backend_close(mut be)
+        let doc = lt_doc(uri.clone(), 1, src.clone())
+        let _ = lsp_backend_handle(mut be, .DidOpen { doc: doc.clone() })
+        let size = lt_find_byte(src, "Size {")
+        let panel = lt_find_byte(src, "Panel {")
+        let types: Vec<(u64, u64)> = [
+            (lt_find_byte(src, "inner.width"), size),
+            (lt_find_byte(src, "panel.size.width"), panel),
+            (lt_find_byte(src, "panel.size.width") + 6, size),
+            (lt_find_byte(src, "part(panel)"), size),
+        ]
+        for c in types {
+            let found = lsp_type_definition(mut be, doc, c.0)
+            assert found.len() == 1
+            lt_assert_loc_at(.Some(found[0].clone()), uri, src, c.1, if c.1 == size { 4 } else { 5 })
+        }
+        // `width` is a u64, which the project does not declare.
+        assert lsp_type_definition(mut be, doc, lt_find_byte(src, "width +")).is_empty()
+        assert lsp_implementations(mut be, doc, lt_find_byte(src, "Measured {")).len() == 2
+        assert lsp_implementations(mut be, doc, panel).len() == 1
+        let methods = lsp_implementations(mut be, doc, lt_find_byte(src, "total(t: Self) -> u64\n"))
+        assert methods.len() == 2
+        lt_assert_loc_at(.Some(methods[0].clone()), uri, src, lt_find_byte(src, "total(t: Self) -> u64 { t.size"), 5)
+
+        // Callers and callees, found again from the item alone.
+        let items = lsp_call_prepare(be, doc, lt_find_byte(src, "part(panel)"))
+        assert items.len() == 1 && items[0].name == "part" && items[0].uri == uri
+        let callers = lsp_call_tree(be, uri, items[0].selection_range.start, true)
+        assert callers.len() == 1 && callers[0].0.name == "load" && callers[0].1.len() == 1
+        lt_assert_loc_at(.Some(blood.lsp.Location { uri: uri.clone(), range: callers[0].1[0] }), uri, src, lt_find_byte(src, "part(panel)"), 4)
+        let callees = lsp_call_tree(be, uri, callers[0].0.selection_range.start, false)
+        assert callees.len() == 1 && callees[0].0.name == "part"
+        assert lsp_call_tree(be, uri, items[0].selection_range.start, false).is_empty()
+        assert lsp_call_prepare(be, doc, panel).is_empty()
+    }
+}
+
 test "lsp_backend: conditional scopes survive unfinished heads and expire on the other edge" {
     provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
         let be = lsp_backend_new(LspBackendConfig { identity: k2r_identity()? })
@@ -3656,6 +3706,8 @@ test "lsp_backend: error types describe themselves in fails, fail and catch" {
         assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "LoadError } {") + 1, "pub enum LoadError", "Why a load failed.")
         assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "LoadError.Missing") + 1, "pub enum LoadError", "Why a load failed.")
         assert lt_hover_has(mut be, uri, src, lt_find_byte(src, ".TooBig") + 1, "TooBig { limit: u64 }", "Variant · `LoadError`")
+        // `?` names what can come out of the call before it.
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "fetch(9)?") + 8, "fn fetch", "**Can fail with** `LoadError.Missing`, `LoadError.TooBig`")
     }
 }
 

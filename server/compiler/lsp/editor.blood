@@ -89,9 +89,45 @@ priv struct ActionParams {
     priv context: ActionContext
 }
 
+/// A function in a call hierarchy. The editor sends it back to ask for its callers or callees.
+@derive(std.Json)
+pub struct CallItem {
+    pub name: str
+    pub kind: u32
+    pub detail: str
+    pub uri: str
+    pub range: Range
+    @std.Json(rename: "selectionRange") pub selection_range: Range
+}
+
+@derive(std.Json)
+priv struct CallRef {
+    priv uri: str
+    @std.Json(rename: "selectionRange") priv selection_range: Range
+}
+
+@derive(std.Json)
+priv struct CallParams { priv item: CallRef }
+
+@derive(std.Json)
+priv struct IncomingCall {
+    priv from: CallItem
+    @std.Json(rename: "fromRanges") priv from_ranges: Vec<Range>
+}
+
+@derive(std.Json)
+priv struct OutgoingCall {
+    priv to: CallItem
+    @std.Json(rename: "fromRanges") priv from_ranges: Vec<Range>
+}
+
 pub enum EditorQuery {
     Signature { position: Position }
     Highlights { position: Position }
+    TypeDefinition { position: Position }
+    Implementation { position: Position }
+    CallItems { position: Position }
+    Calls { start: Position, incoming: bool }
     PrepareRename { position: Position }
     Rename { position: Position, new_name: str }
     Tokens { range: Option<Range> }
@@ -101,6 +137,9 @@ pub enum EditorQuery {
 pub enum EditorResult {
     Signature(Option<SignatureHelp>)
     Highlights(Vec<DocumentHighlight>)
+    Locations(Vec<Location>)
+    CallItems(Vec<CallItem>)
+    Calls { incoming: bool, calls: Vec<(CallItem, Vec<Range>)> }
     Prepared(Option<Range>)
     Renamed(WorkspaceEdit)
     Tokens(SemanticTokens)
@@ -113,6 +152,17 @@ priv fn editor_reply(move id: RpcId, move result: EditorResult) -> RpcResponse {
     match move result {
         .Signature(.Some(help)) => rpc_ok(id, std.json.encode<SignatureHelp>(help))
         .Highlights(items) => rpc_ok(id, std.json.encode<Vec<DocumentHighlight>>(items))
+        .Locations(items) => rpc_ok(id, std.json.encode<Vec<Location>>(items))
+        .CallItems(items) => if items.is_empty() { rpc_ok_null(id) } else { rpc_ok(id, std.json.encode<Vec<CallItem>>(items)) }
+        .Calls { incoming, calls } => {
+            if incoming {
+                let rows: Vec<IncomingCall> = [IncomingCall { from: c.0.clone(), from_ranges: c.1.clone() } for c in calls]
+                rpc_ok(id, std.json.encode<Vec<IncomingCall>>(rows))
+            } else {
+                let rows: Vec<OutgoingCall> = [OutgoingCall { to: c.0.clone(), from_ranges: c.1.clone() } for c in calls]
+                rpc_ok(id, std.json.encode<Vec<OutgoingCall>>(rows))
+            }
+        }
         .Prepared(.Some(range)) => rpc_ok(id, std.json.encode<Range>(range))
         .Renamed(edit) => rpc_ok(id, std.json.encode<WorkspaceEdit>(edit))
         .Tokens(tokens) => rpc_ok(id, std.json.encode<SemanticTokens>(tokens))
@@ -138,11 +188,20 @@ priv fn editor_request(mut s: Server, move id: RpcId, method: str, raw: str) -> 
     } else if method == "textDocument/rename" {
         let p = std.json.decode<RenameParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid rename request")
         (p.text_document.uri, EditorQuery.Rename { position: p.position, new_name: p.new_name })
+    } else if method.starts_with("callHierarchy/") {
+        let p = std.json.decode<CallParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid call hierarchy item")
+        // The item may come from a file that is not open.
+        let token = record_in_flight(mut s, id, PendingRequestKind.Editor)
+        let query = EditorQuery.Calls { start: p.item.selection_range.start, incoming: method == "callHierarchy/incomingCalls" }
+        return action_event(LspAction.Editor { id, uri: p.item.uri, version: 0, query, token })
     } else {
         let p = std.json.decode<TextDocumentPositionParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid document position")
         let q = match method {
             "textDocument/signatureHelp" => EditorQuery.Signature { position: p.position }
             "textDocument/documentHighlight" => EditorQuery.Highlights { position: p.position }
+            "textDocument/typeDefinition" => EditorQuery.TypeDefinition { position: p.position }
+            "textDocument/implementation" => EditorQuery.Implementation { position: p.position }
+            "textDocument/prepareCallHierarchy" => EditorQuery.CallItems { position: p.position }
             _ => EditorQuery.PrepareRename { position: p.position }
         }
         (p.text_document.uri, q)

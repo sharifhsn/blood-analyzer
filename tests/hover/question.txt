@@ -1,0 +1,13 @@
+namespace demo
+
+pub enum LoadError { Missing, Empty }
+
+pub fn fetch() -> u64 fails { LoadError } { fail .Missing }
+
+pub fn run() -> u64 fails { LoadError } { fetch()$0? }
+===
+```blood
+pub fn fetch() -> u64 fails { LoadError }
+```
+
+**Can fail with** `LoadError.Missing`, `LoadError.Empty`

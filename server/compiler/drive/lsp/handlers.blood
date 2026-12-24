@@ -689,6 +689,8 @@ priv fn lsp_backend_handle(
             lsp_ensure_roots(mut be)
             let result: Option<blood.lsp.Hover> = if !be.has_indexed {
                 .None
+            } else if lsp_question_hover(be, doc, byte_offset) is .Some(found) {
+                .Some(found)
             } else if lsp_local_at(be, doc, byte_offset) is .Some((hit, decl)) {
                 lsp_local_hover(be, doc, hit, decl)
             } else if lsp_type_use_at(be, doc, byte_offset) is .Some((row, span)) {

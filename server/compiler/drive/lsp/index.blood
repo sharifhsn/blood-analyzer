@@ -891,6 +891,7 @@ priv fn lsp_index_from_read(
             id: d.id,
             def_index: out_idx,
             name: d.name.label.clone(),
+            ns: d.name.ns.clone(),
             display: d.display.clone(),
             path: rel,
             tag: d.tag.clone(),

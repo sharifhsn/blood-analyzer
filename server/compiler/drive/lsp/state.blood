@@ -48,6 +48,8 @@ priv struct LspDefInfo {
     priv id: blood_core.DefId
     priv def_index: u64
     priv name: str
+    /// The namespace it is written in.
+    priv ns: str = ""
     priv display: str
     priv path: str
     priv tag: str

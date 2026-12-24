@@ -4,9 +4,14 @@
 
 - Hover describes struct fields, enum variants, trait and `impl` methods, error types, and standard library and built-in types.
 - Go to Definition works on fields, variants and methods, and on a declaration's own name.
+- Go to Type Definition leads from a value, field or call to its type. Go to Implementations lists the `impl` blocks of a trait, a trait method or a type.
+- Show Call Hierarchy lists the callers of a function and the functions it calls.
 - Completion follows chains such as `panel.size.` and calls such as `inbox.first().`, and includes methods from `impl` blocks.
 - Completion after `fail .` offers the variants of the function's error types.
 - Completion shows the written type and docs of fields and variants.
+- Signature help works while you type a call on a chained field or a call result, and for `impl` methods.
+- Hover on `?` lists the errors the call can fail with.
+- Edits refresh faster, including new functions in a project that `blood check` has already checked.
 
 ## 0.1.2
 

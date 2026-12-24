@@ -4,7 +4,7 @@ home=pathlib.Path.home()
 blood=pathlib.Path(os.environ.get('BLOOD_SEED',home/'.blood/bin/blood')).resolve()
 server=pathlib.Path(os.environ.get('BLOOD_LSP',blood)).resolve()
 encoding=os.environ.get('LSP_ENCODING','utf-16')
-signal.alarm(240)
+signal.alarm(int(os.environ.get("CHECK_SECONDS",240)))
 with tempfile.TemporaryDirectory(prefix='blood-vscode-') as tmp:
     root=pathlib.Path(tmp).resolve()/'demo'
     subprocess.run([blood,'new','demo'],cwd=tmp,check=True,stdout=subprocess.DEVNULL)
@@ -349,7 +349,16 @@ pub fn exercise(p: Point) -> u64 {
         card=binding(code,read,first,'total','let total: u64','Inferred')
         assert '2 reads' in card and '1 write' in card,card
         binding(code,code.index('p.size'),code.index('p: Point'),'p','p: Point','Parameter')
-        print('Verified local and parameter definitions, checked hover and usage counts',flush=True)
+        point=code.index('Point')
+        kinds=query('typeDefinition',code,code.index('p.size'))
+        assert [k['range'] for k in kinds]==[region(code,point,point+5)],kinds
+        assert query('implementation',code,point)==[]
+        called=query('prepareCallHierarchy',code,code.index('sum(10'))
+        assert [c['name'] for c in called]==['sum'],called
+        send('callHierarchy/incomingCalls',dict(item=called[0]),42)
+        callers=receive(42)
+        assert [(c['from']['name'],len(c['fromRanges'])) for c in callers]==[('exercise',2)],callers
+        print('Verified local and parameter and type definitions, checked hover and usage counts',flush=True)
         highlights=query('documentHighlight',code,read+2)
         assert [(h['range'],h['kind']) for h in highlights]==[
             (region(code,i,i+5),kind) for i,kind in [(first,3),(write,3),(read,2),(last,2)]],highlights

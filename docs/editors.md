@@ -18,6 +18,16 @@ vim.lsp.enable("blood_analyzer")
 
 `:checkhealth vim.lsp` shows whether the server is attached. Inlay hints are off by default. Turn them on with `vim.lsp.inlay_hint.enable(true)`.
 
+| To | Press |
+| --- | --- |
+| Show a hover | `K` |
+| Go to the type definition | `grt` |
+| List implementations | `gri` |
+| List references | `grr` |
+| Rename | `grn` |
+
+`:lua vim.lsp.buf.incoming_calls()` lists the callers of the function under the cursor. `outgoing_calls()` lists the functions it calls.
+
 ## Helix
 
 Tested with 25.07.1. Add to `~/.config/helix/languages.toml`:
@@ -37,6 +47,15 @@ language-servers = ["blood-analyzer"]
 ```
 
 `hx --health blood` shows whether Helix can find the server.
+
+| To | Press |
+| --- | --- |
+| Show a hover | `Space` `k` |
+| Go to the definition | `g` `d` |
+| Go to the type definition | `g` `y` |
+| List implementations | `g` `i` |
+| List references | `g` `r` |
+| Rename | `Space` `r` |
 
 ### Syntax highlighting
 

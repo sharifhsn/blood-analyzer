@@ -169,6 +169,9 @@ pub fn default_capabilities(enc: PositionEncoding) -> ServerCapabilities {
         },
         hover_provider: true,
         definition_provider: true,
+        type_definition_provider: true,
+        implementation_provider: true,
+        call_hierarchy_provider: true,
         references_provider: true,
         inlay_hint_provider: true,
         signature_help_provider: SignatureOptions { trigger_characters: ["(", ","] },
@@ -404,6 +407,8 @@ fn handle_request(mut s: Server, move id: RpcId, method: str, params_json: str) 
         }
     }
     if method == "textDocument/signatureHelp" || method == "textDocument/documentHighlight" ||
+        method == "textDocument/typeDefinition" || method == "textDocument/implementation" ||
+        method == "textDocument/prepareCallHierarchy" || method == "callHierarchy/incomingCalls" || method == "callHierarchy/outgoingCalls" ||
         method == "textDocument/prepareRename" || method == "textDocument/rename" ||
         method == "textDocument/semanticTokens/full" || method == "textDocument/semanticTokens/range" ||
         method == "textDocument/codeAction" {

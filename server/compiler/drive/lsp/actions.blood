@@ -70,6 +70,7 @@ priv fn lsp_actions(be: LspBackend, doc: blood.lsp.OpenDoc, range: blood.lsp.Ran
 priv fn lsp_editor_query(
     mut be: LspBackend, uri: str, version: i64, move query: blood.lsp.EditorQuery,
 ) -> blood.lsp.EditorResult needs { std.os.Libc, std.sys.Fs, std.sys.Process } {
+    if query is .Calls { start, incoming } { return .Calls { incoming, calls: lsp_call_tree(be, uri, start, incoming) } }
     let doc = be.open_docs.get_cloned_str(uri) ?? return .Empty
     if version != doc.version { return .Empty }
     let enc = be.encoding
@@ -79,6 +80,10 @@ priv fn lsp_editor_query(
             .Signature(lsp_signature_help(mut be, doc, off))
         }
         .Highlights { position } => .Highlights(lsp_highlights(be, doc, doc.index.position_to_offset(doc.text, position, enc)))
+        .TypeDefinition { position } => .Locations(lsp_type_definition(mut be, doc, doc.index.position_to_offset(doc.text, position, enc)))
+        .Implementation { position } => .Locations(lsp_implementations(mut be, doc, doc.index.position_to_offset(doc.text, position, enc)))
+        .CallItems { position } => .CallItems(lsp_call_prepare(be, doc, doc.index.position_to_offset(doc.text, position, enc)))
+        .Calls { .. } => .Empty
         .PrepareRename { position } => {
             let hit = lsp_renameable(be, doc, doc.index.position_to_offset(doc.text, position, enc))
             let target: Option<blood.lsp.Range> = if hit is .Some(occ) {
