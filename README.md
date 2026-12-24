@@ -10,7 +10,7 @@ Blood Analyzer brings [Blood](https://github.com/anomalyco/blood)’s compiler i
 
 [![VS Code completes inbox.unread, then updates the fields that mark_all_read may change and shows where peek borrows from.](docs/media/blood-analyzer.webp)](https://raw.githubusercontent.com/sharifhsn/blood-analyzer/main/docs/media/blood-analyzer.mp4)
 
-[Watch the 19-second recording](https://raw.githubusercontent.com/sharifhsn/blood-analyzer/main/docs/media/blood-analyzer.mp4) · [View screenshots](#vs-code)
+[Watch the 19-second recording](https://raw.githubusercontent.com/sharifhsn/blood-analyzer/main/docs/media/blood-analyzer.mp4) · [View quick fixes and screenshots](#vs-code)
 
 Watch **May change** as `inbox.unread = 0` is added. The compiler adds `inbox.unread` to the mutation list before the file is saved.
 
@@ -57,7 +57,7 @@ code --install-extension sharifhsn.blood-analyzer
 Enable `bloodAnalyzer.functionHints` for inline summaries. Disable other Blood language servers if you see duplicate results. The extension verifies the server archive’s SHA-256 digest and keeps the compiler in its own storage. [Offline setup and commands](vscode/README.md) · [Download the VSIX](https://github.com/sharifhsn/blood-analyzer/releases/download/v0.1.3/blood-analyzer-0.1.3.vsix)
 
 <details>
-<summary>VS Code screenshots</summary>
+<summary>VS Code quick fixes and screenshots</summary>
 
 #### Ownership
 
@@ -68,6 +68,10 @@ Hover a function to see the fields it reads and the ones it may change.
 #### Completion
 
 ![The completion menu at inbox. offers messages, reads and unread.](docs/media/completion.png)
+
+#### Quick fixes
+
+[![VS Code adds two missing match arms and MailError to fails, then expands the selection and lists the callers of accept.](docs/media/quick-fixes.webp)](https://raw.githubusercontent.com/sharifhsn/blood-analyzer/main/docs/media/quick-fixes.mp4)
 
 #### Returned views
 
