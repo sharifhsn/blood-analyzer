@@ -6,7 +6,7 @@
 - Go to Definition works on fields, variants and methods, and on a declaration's own name.
 - Go to Type Definition leads from a value, field or call to its type. Go to Implementations lists the `impl` blocks of a trait, a trait method or a type.
 - Show Call Hierarchy lists the callers of a function and the functions it calls.
-- Quick fixes add a missing error to a function's `fails`, or a missing service to its `needs`. Others write the missing arms of a `match`, add a missing struct field, correct `mut` and `move` on an argument or a parameter, or change a name to the one the compiler suggests.
+- Quick fixes add a missing error to a function's `fails`, or a missing service to its `needs`. Others write the missing arms of a `match`, add a missing struct field, correct `mut` and `move` on an argument or a parameter, copy a value that is used after it was given away, or correct a misspelled name.
 - Hovers and Go to Definition work in a file that already has an error when you open it.
 - Expand Selection grows from a name to its chain, call, argument, statement and block.
 - Completion follows chains such as `panel.size.` and calls such as `inbox.first().`, and includes methods from `impl` blocks.
@@ -15,6 +15,10 @@
 - Signature help works while you type a call on a chained field or a call result, and for `impl` methods.
 - Hover on `?` lists the errors the call can fail with.
 - Edits refresh faster, including new functions in a project that `blood check` has already checked.
+
+## 0.1.3
+
+Updated the native server and standard library to Blood 0.0.22.
 
 ## 0.1.2
 
