@@ -36,4 +36,29 @@ indent = { tab-width = 4, unit = "    " }
 language-servers = ["blood-analyzer"]
 ```
 
-`hx --health blood` shows whether Helix can find the server. This setup has no syntax highlighting.
+`hx --health blood` shows whether Helix can find the server.
+
+### Syntax highlighting
+
+You need `git` and a C compiler. Add this line at the top of `languages.toml`, so Helix fetches and builds only this grammar:
+
+```toml
+use-grammars = { only = ["blood"] }
+```
+
+Add the grammar at the end:
+
+```toml
+[[grammar]]
+name = "blood"
+source = { git = "https://github.com/anomalyco/tree-sitter-blood", rev = "53868306130cb4039580b2d12bf9d57684f93ab8" }
+```
+
+Then build it and download the highlighting rules:
+
+```sh
+hx --grammar fetch
+hx --grammar build
+mkdir -p ~/.config/helix/runtime/queries/blood
+curl -fsSL -o ~/.config/helix/runtime/queries/blood/highlights.scm https://raw.githubusercontent.com/sharifhsn/blood-analyzer/v0.1.2/zed/languages/blood/highlights.scm
+```
