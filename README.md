@@ -44,6 +44,7 @@ These are possible accesses reported by the compiler. Missing information can al
 - Complete names and members while a statement is unfinished.
 - Jump to definitions, types and implementations. Find references and callers across files, and rename symbols with scope checks.
 - Inspect inferred types, call signatures, declared effects and preconditions.
+- Format a file. It corrects indentation and keeps your line breaks.
 - Run a test from the button beside it in VS Code or Zed. VS Code also shows the failure on its line.
 - See compiler errors and lint warnings as you type. Quick fixes can add a missing error or service to a signature, write the missing arms of a `match`, or correct a misspelled name.
 
@@ -73,6 +74,10 @@ Hover a function to see the fields it reads and the ones it may change.
 #### Quick fixes
 
 [![VS Code adds two missing match arms and MailError to fails, then expands the selection and lists the callers of accept.](docs/media/quick-fixes.webp)](https://raw.githubusercontent.com/sharifhsn/blood-analyzer/main/docs/media/quick-fixes.mp4)
+
+#### Tests
+
+[![In VS Code, one test fails with 4 != 3 on its line. After the fix, both tests in the file pass.](docs/media/run-tests.webp)](https://raw.githubusercontent.com/sharifhsn/blood-analyzer/main/docs/media/run-tests.mp4)
 
 #### Returned views
 
