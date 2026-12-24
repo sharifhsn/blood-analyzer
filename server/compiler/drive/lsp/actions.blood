@@ -56,6 +56,19 @@ priv fn lsp_quick_fix(
     .None
 }
 
+/// The fixes that need only the text and the compiler's message, so they also work in a file
+/// opened with an error in it, and in the browser.
+priv fn lsp_text_fixes(
+    defs: Vec<LspDefInfo>, doc: blood.lsp.OpenDoc, diag: blood.lsp.Diagnostic, enc: blood.lsp.PositionEncoding,
+) -> Vec<blood.lsp.CodeAction> {
+    let off = blood.lsp.range_to_span(doc.index, doc.text, diag.range, enc).lo
+    let out = lsp_call_fixes(doc, diag, enc)
+    if diag.code == .Some("non_exhaustive_match") && lsp_arms_fix(defs, doc, diag, off, enc) is .Some(action) { out.push(action) }
+    if lsp_signature_fix(doc, diag, off, enc) is .Some(action) { out.push(action) }
+    for action in lsp_name_fixes(doc, diag, enc) { out.push(action.clone()) }
+    out
+}
+
 priv fn lsp_actions(be: LspBackend, doc: blood.lsp.OpenDoc, range: blood.lsp.Range) -> Vec<blood.lsp.CodeAction> {
     let items = be.diagnostics.get_view_str(doc.uri) ?? return []
     let out: Vec<blood.lsp.CodeAction> = []
@@ -63,6 +76,7 @@ priv fn lsp_actions(be: LspBackend, doc: blood.lsp.OpenDoc, range: blood.lsp.Ran
         if blood.lsp.compare_positions(diag.range.start, range.end) is .Greater ||
             blood.lsp.compare_positions(diag.range.end, range.start) is .Less { continue }
         if lsp_quick_fix(be, doc, diag) is .Some(action) { out.push(action) }
+        for action in lsp_text_fixes(be.defs, doc, diag, be.encoding) { out.push(action.clone()) }
     }
     out
 }
@@ -84,6 +98,14 @@ priv fn lsp_editor_query(
         .Implementation { position } => .Locations(lsp_implementations(mut be, doc, doc.index.position_to_offset(doc.text, position, enc)))
         .CallItems { position } => .CallItems(lsp_call_prepare(be, doc, doc.index.position_to_offset(doc.text, position, enc)))
         .Calls { .. } => .Empty
+        .Selections { positions } => {
+            let out: Vec<Vec<blood.lsp.Range>> = []
+            for position in positions {
+                let spans = lsp_selection_spans(doc.text, doc.index.position_to_offset(doc.text, position, enc))
+                out.push([span.to_range(doc.index, doc.text, enc) for span in spans])
+            }
+            .Selections(out)
+        }
         .PrepareRename { position } => {
             let hit = lsp_renameable(be, doc, doc.index.position_to_offset(doc.text, position, enc))
             let target: Option<blood.lsp.Range> = if hit is .Some(occ) {

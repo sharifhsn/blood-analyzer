@@ -92,6 +92,56 @@ priv fn lsp_source_find(text: str, off: u64) -> Option<LspSourceInfo> {
     lsp_source_resolve(mut be, doc, whole, tree, start, end)
 }
 
+@derive(std.Json)
+priv struct LspSourceEdit {
+    title: str
+    start: u64
+    end: u64
+    text: str
+}
+
+/// Quick fixes for one compiler error in a single source, as a JSON list. `start..end` is where the
+/// compiler reported it. Offsets are UTF-8 bytes into `text`.
+pub fn lsp_source_fixes(text: str, code: str, message: str, start: u64, end: u64) -> str {
+    let out: Vec<LspSourceEdit> = []
+    if start > end || end > text.len() || !text.is_char_boundary(start) || !text.is_char_boundary(end) { return std.json.encode(out) }
+    let doc = blood.lsp.OpenDoc {
+        uri: "file:///main.blood", language_id: "blood", version: 1,
+        text: text.clone(), index: blood.lsp.LineIndex.build(text.clone()),
+    }
+    let enc = blood.lsp.PositionEncoding.Utf8
+    let range = blood.lsp.ByteSpan.new(start, end).to_range(doc.index, text, enc)
+    let diag = blood.lsp.Diagnostic { range, severity: .Some(1), code: .Some(code.clone()), message: message.clone() }
+    for action in lsp_text_fixes([], doc, diag, enc) {
+        let edits = action.edit.changes.get_cloned_str(doc.uri) ?? continue
+        for edit in edits {
+            let at = blood.lsp.range_to_span(doc.index, text, edit.range, enc)
+            out.push(LspSourceEdit { title: action.title.clone(), start: at.lo, end: at.hi, text: edit.new_text.clone() })
+        }
+    }
+    std.json.encode(out)
+}
+
+/// Expand Selection for a single source: `[start, end]` pairs in UTF-8 bytes, smallest first.
+pub fn lsp_source_selection(text: str, offset: u64) -> str {
+    if offset > text.len() || !text.is_char_boundary(offset) { return "[]" }
+    let parts: Vec<str> = ["[${s.lo},${s.hi}]" for s in lsp_selection_spans(text, offset)]
+    "[${std.text.join(parts, ",")}]"
+}
+
+/// Hover before the project has checked once, such as when a file is opened with an error in it.
+priv fn lsp_unchecked_hover(doc: blood.lsp.OpenDoc, off: u64, enc: blood.lsp.PositionEncoding) -> Option<blood.lsp.Hover> {
+    let info = lsp_source_find(doc.text, off) ?? return .None
+    blood.lsp.build_hover(info.signature, info.docs, info.note, .Some(blood.lsp.ByteSpan.new(info.start, info.end)), doc.index, doc.text, enc)
+}
+
+priv fn lsp_unchecked_definition(doc: blood.lsp.OpenDoc, off: u64, enc: blood.lsp.PositionEncoding) -> Option<blood.lsp.Location> {
+    let info = lsp_source_find(doc.text, off) ?? return .None
+    if info.def_start == info.def_end { return .None }
+    let range = blood.lsp.ByteSpan.new(info.def_start, info.def_end).to_range(doc.index, doc.text, enc)
+    .Some(blood.lsp.Location { uri: doc.uri.clone(), range })
+}
+
 /// Whether `start..end` is a name in code, including code inside `"${..}"`, and not in a comment or plain text.
 priv fn lsp_source_name(tree: blood.Surface, text: str, start: u64, end: u64) -> bool {
     if (try blood.parse_lex(text[0..end].clone())) is .Ok(tokens) && tokens.len() > 1 && tokens[tokens.len() - 2].span.lo.to_u64() == start { return true }

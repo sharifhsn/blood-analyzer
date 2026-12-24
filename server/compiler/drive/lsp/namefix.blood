@@ -1,0 +1,87 @@
+/// Quick fixes that take the name the compiler suggests for one it cannot find.
+namespace blood.drive;
+
+/// The names after `did you mean`, as in "did you mean a.b or `c`?".
+priv fn lsp_suggested_names(message: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let tag = "did you mean "
+    let lo = (message.find(tag) ?? return out) + tag.len()
+    while lo < message.len() {
+        let quoted = message.byte(lo) == '`'
+        if quoted { lo += 1 }
+        let hi = lo
+        while hi < message.len() && (lsp_is_ident_byte(message.byte(hi)) || message.byte(hi) == '.') { hi += 1 }
+        if hi == lo { break }
+        out.push(message[lo..hi].clone())
+        if quoted { hi += 1 }
+        if hi >= message.len() || !message[hi..message.len()].starts_with(" or ") { break }
+        lo = hi + 4
+    }
+    out
+}
+
+/// The one place in `within` where the member `name` is used.
+priv fn lsp_method_use(text: str, within: blood.lsp.ByteSpan, name: str) -> Option<blood.lsp.ByteSpan> {
+    if name == "" { return .None }
+    let found: Option<blood.lsp.ByteSpan> = .None
+    let from = within.lo
+    while from < within.hi {
+        let lo = text.find_from(name, from) ?? break
+        let hi = lo + name.len()
+        if hi > within.hi { break }
+        from = hi
+        if lo == 0 || text.byte(lo - 1) != '.' || (hi < text.len() && lsp_is_ident_byte(text.byte(hi))) { continue }
+        if found is .Some(_) { return .None }
+        found = .Some(blood.lsp.ByteSpan.new(lo, hi))
+    }
+    found
+}
+
+/// The nearest `namespace a.b` above `off`.
+priv fn lsp_namespace_above(ts: Vec<blood.LexToken>, off: u64) -> str {
+    let ns = ""
+    for i in 0..ts.len() {
+        if ts[i].span.lo.to_u64() > off { break }
+        if ts[i].text != "namespace" || (i > 0 && !ts[i].newline) { continue }
+        ns = ""
+        let k = i + 1
+        while k < ts.len() && !ts[k].newline && (ts[k].text == "." || (ts[k].text != "" && lsp_is_ident_byte(ts[k].text.byte(0)))) {
+            ns.push(ts[k].text)
+            k += 1
+        }
+    }
+    ns
+}
+
+/// `name` without its path when it is declared directly in `ns`.
+priv fn lsp_short_name(ns: str, name: str) -> str {
+    let prefix = "$ns."
+    if ns == "" || !name.starts_with(prefix) { return name.clone() }
+    let rest = name[prefix.len()..name.len()].clone()
+    if rest.contains(".") { name.clone() } else { rest }
+}
+
+/// The place to change, and each name the compiler offers for it.
+priv fn lsp_name_edit(text: str, span: blood.lsp.ByteSpan, code: str, message: str, ns: str) -> Option<(blood.lsp.ByteSpan, Vec<str>)> {
+    let names = lsp_suggested_names(message)
+    if names.is_empty() { return .None }
+    if code == "dot_call" || code == "unknown_field" {
+        let tag = if code == "dot_call" { "no method `" } else { "no `" }
+        let lo = (message.find(tag) ?? return .None) + tag.len()
+        let hi = message.find_from("`", lo) ?? return .None
+        return .Some((lsp_method_use(text, span, message[lo..hi].clone()) ?? return .None, names))
+    }
+    if code != "unbound_name" { return .None }
+    let written = text[span.lo..span.hi]
+    if written == "" || !message.contains("$written is not bound") { return .None }
+    .Some((span, [lsp_short_name(ns, name) for name in names]))
+}
+
+priv fn lsp_name_fixes(doc: blood.lsp.OpenDoc, diag: blood.lsp.Diagnostic, enc: blood.lsp.PositionEncoding) -> Vec<blood.lsp.CodeAction> {
+    let code = diag.code ?? return []
+    if code != "unbound_name" && code != "dot_call" && code != "unknown_field" { return [] }
+    let span = blood.lsp.range_to_span(doc.index, doc.text, diag.range, enc)
+    let ns = lsp_namespace_above(blood.parse_lex(doc.text) ?? return [], span.lo)
+    let (at, names) = lsp_name_edit(doc.text, span, code, diag.message, ns) ?? return []
+    [lsp_one_fix(doc, diag, "Change to $name", at, name, enc) for name in names]
+}

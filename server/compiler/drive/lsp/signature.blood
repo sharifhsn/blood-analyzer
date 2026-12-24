@@ -1,0 +1,123 @@
+/// Quick fixes that add a missing error or service to the function around a diagnostic.
+namespace blood.drive;
+
+/// The names in a run of backquotes at `lo`, such as "`a.B`, `C`".
+priv fn lsp_quoted_names(message: str, lo: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = lo
+    while at < message.len() && message.byte(at) == '`' {
+        let hi = message.find_from("`", at + 1) ?? return []
+        let name = message[at + 1..hi].clone()
+        // Leave type arguments and anything unexpected to the person editing.
+        let plain = for i in 0..name.len() { if !lsp_is_ident_byte(name.byte(i)) && name.byte(i) != '.' { break false } } else { name != "" }
+        if !plain { return [] }
+        out.push(name)
+        if !message[hi..message.len()].starts_with("`, `") { break }
+        at = hi + 3
+    }
+    out
+}
+
+/// The errors a message calls unhandled: "`load` raises `A`, `B`, which are not handled here",
+/// or "`A` is not handled here".
+priv fn lsp_unhandled_errors(message: str) -> Vec<str> {
+    if (try message.find("` raises `")) is .Ok(at) {
+        if !message.contains("not handled here") { return [] }
+        return lsp_quoted_names(message, at + "` raises ".len())
+    }
+    let hi = message.find("` is not handled here") ?? return []
+    let lo = hi
+    while lo > 0 && message.byte(lo - 1) != '`' { lo -= 1 }
+    if lo == 0 { return [] }
+    // The same sentence can name the function called instead of its error.
+    let base = lo
+    for i in lo..hi { if message.byte(i) == '.' { base = i + 1 } }
+    if base >= hi || message.byte(base) < 'A' || message.byte(base) > 'Z' { return [] }
+    lsp_quoted_names(message, lo - 1)
+}
+
+/// The service in "write `needs { std.sys.Fs }` on it" or "on the enclosing definition".
+priv fn lsp_missing_service(message: str) -> Vec<str> {
+    let open = "write `needs { "
+    let lo = (message.find(open) ?? return []) + open.len()
+    let hi = message.find_from(" }`", lo) ?? return []
+    lsp_quoted_names("`${message[lo..hi]}`", 0)
+}
+
+/// The insertion that adds `names` to the `word` row of the top-level function around `off`.
+/// Methods have no such edit: their signature has to match the trait.
+priv fn lsp_widen_signature(text: str, off: u64, word: str, names: Vec<str>) -> Option<(u64, str)> {
+    let ts = blood.parse_lex(text) ?? return .None
+    let n = if ts.is_empty() { 0 } else { ts.len() - 1 }
+    let i = 0u64
+    while i < n {
+        if lsp_opens(ts[i].text) { i = lsp_bracket_end(ts, n, i) + 1; continue }
+        if ts[i].text != "fn" { i += 1; continue }
+        let is_main = i + 1 < n && ts[i + 1].text == "main"
+        // Walk the header, noting where each clause is.
+        let row: Option<(u64, u64)> = .None
+        let place: Option<u64> = .None
+        let p = i + 1
+        let body = loop {
+            if p >= n { return .None }
+            let t = ts[p].text
+            if t == "requires" || t == "ensures" {
+                // `requires n < 100` has no braces, `ensures { r => r > 0 }` does.
+                if place is .None { place = .Some(p) }
+                p = if p + 1 < n && ts[p + 1].text == "{" { lsp_bracket_end(ts, n, p + 1) + 1 } else { p + 1 }
+                continue
+            }
+            if t == "needs" || t == "fails" {
+                if p + 1 >= n || ts[p + 1].text != "{" { return .None }
+                let close = lsp_bracket_end(ts, n, p + 1)
+                if t == word { row = .Some((p + 1, close)) }
+                // `needs` goes before `fails`, and both before any contract.
+                if place is .None && !(t == "needs" && word == "fails") { place = .Some(p) }
+                p = close + 1
+                continue
+            }
+            // `-> view str from { inbox }` belongs to the return type.
+            if t == "from" && p + 1 < n && ts[p + 1].text == "{" { p = lsp_bracket_end(ts, n, p + 1) + 1; continue }
+            if t == "{" { break p }
+            if t == "(" || t == "[" { p = lsp_bracket_end(ts, n, p) + 1 } else { p += 1 }
+        }
+        let end = lsp_bracket_end(ts, n, body)
+        if end >= n || ts[end].span.hi.to_u64() < off { i = end + 1; continue }
+        if ts[body].span.hi.to_u64() > off || (is_main && word == "needs") { return .None }
+        if row is .Some((open, close)) {
+            // Names are separated by commas or new lines.
+            let have: Vec<str> = [""]
+            for k in open + 1..close {
+                if ts[k].text == "," || (ts[k].newline && ts[k].text != ".") { have.push("") }
+                if ts[k].text != "," { have[have.len() - 1].push(ts[k].text) }
+            }
+            let fresh: Vec<str> = [name.clone() for name in names if !have.contains(name)]
+            if fresh.is_empty() || have.contains("_") { return .None }
+            let added = std.text.join(fresh, ", ")
+            let last = ts[close - 1]
+            return .Some((last.span.hi.to_u64(), if last.text == "{" || last.text == "," { " $added" } else { ", $added" }))
+        }
+        let at = place ?? body
+        let added = std.text.join(names, ", ")
+        return .Some((ts[at - 1].span.hi.to_u64(), " $word { $added }"))
+    }
+    .None
+}
+
+priv fn lsp_signature_fix(doc: blood.lsp.OpenDoc, diag: blood.lsp.Diagnostic, off: u64, enc: blood.lsp.PositionEncoding) -> Option<blood.lsp.CodeAction> {
+    let code = diag.code ?? return .None
+    let word = "fails"
+    let found: Vec<str> = []
+    if code == "unhandled_failure" || code == "undeclared_failure" {
+        found = lsp_unhandled_errors(diag.message)
+    } else if code == "service_wiring" || code == "missing_provider" {
+        word = "needs"
+        found = lsp_missing_service(diag.message)
+    }
+    if found.is_empty() { return .None }
+    let ns = lsp_namespace_above(blood.parse_lex(doc.text) ?? return .None, off)
+    let names: Vec<str> = [lsp_short_name(ns, name) for name in found]
+    let (at, added) = lsp_widen_signature(doc.text, off, word, names) ?? return .None
+    let list = std.text.join(names, ", ")
+    .Some(lsp_one_fix(doc, diag, "Add $list to $word", blood.lsp.ByteSpan.new(at, at), added, enc))
+}

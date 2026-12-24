@@ -101,6 +101,24 @@ pub struct CallItem {
 }
 
 @derive(std.Json)
+priv struct SelectionParams {
+    @std.Json(rename: "textDocument") priv text_document: TextDocumentIdentifier
+    priv positions: Vec<Position>
+}
+
+/// `ranges` from the inside out, as nested `parent` objects.
+priv fn selection_json(ranges: Vec<Range>) -> str {
+    let out = ""
+    let i = ranges.len()
+    while i > 0 {
+        i -= 1
+        let range = std.json.encode<Range>(ranges[i])
+        out = if out == "" { "{\"range\":$range}" } else { "{\"range\":$range,\"parent\":$out}" }
+    }
+    out
+}
+
+@derive(std.Json)
 priv struct CallRef {
     priv uri: str
     @std.Json(rename: "selectionRange") priv selection_range: Range
@@ -127,6 +145,7 @@ pub enum EditorQuery {
     TypeDefinition { position: Position }
     Implementation { position: Position }
     CallItems { position: Position }
+    Selections { positions: Vec<Position> }
     Calls { start: Position, incoming: bool }
     PrepareRename { position: Position }
     Rename { position: Position, new_name: str }
@@ -139,6 +158,7 @@ pub enum EditorResult {
     Highlights(Vec<DocumentHighlight>)
     Locations(Vec<Location>)
     CallItems(Vec<CallItem>)
+    Selections(Vec<Vec<Range>>)
     Calls { incoming: bool, calls: Vec<(CallItem, Vec<Range>)> }
     Prepared(Option<Range>)
     Renamed(WorkspaceEdit)
@@ -162,6 +182,11 @@ priv fn editor_reply(move id: RpcId, move result: EditorResult) -> RpcResponse {
                 let rows: Vec<OutgoingCall> = [OutgoingCall { to: c.0.clone(), from_ranges: c.1.clone() } for c in calls]
                 rpc_ok(id, std.json.encode<Vec<OutgoingCall>>(rows))
             }
+        }
+        .Selections(items) => {
+            let rows: Vec<str> = [selection_json(ranges) for ranges in items]
+            let body = std.text.join(rows, ",")
+            rpc_ok(id, "[$body]")
         }
         .Prepared(.Some(range)) => rpc_ok(id, std.json.encode<Range>(range))
         .Renamed(edit) => rpc_ok(id, std.json.encode<WorkspaceEdit>(edit))
@@ -188,6 +213,9 @@ priv fn editor_request(mut s: Server, move id: RpcId, method: str, raw: str) -> 
     } else if method == "textDocument/rename" {
         let p = std.json.decode<RenameParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid rename request")
         (p.text_document.uri, EditorQuery.Rename { position: p.position, new_name: p.new_name })
+    } else if method == "textDocument/selectionRange" {
+        let p = std.json.decode<SelectionParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid selection range request")
+        (p.text_document.uri, EditorQuery.Selections { positions: p.positions })
     } else if method.starts_with("callHierarchy/") {
         let p = std.json.decode<CallParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid call hierarchy item")
         // The item may come from a file that is not open.

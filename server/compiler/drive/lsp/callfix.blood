@@ -1,0 +1,86 @@
+/// Quick fixes at a call or a struct literal: `mut` and `move` markers, and a missing field.
+namespace blood.drive;
+
+/// The word right before `at`, as a span, when it is `mut` or `move`.
+priv fn lsp_marker_before(text: str, at: u64) -> Option<blood.lsp.ByteSpan> {
+    let hi = at
+    while hi > 0 && lsp_is_hspace(text.byte(hi - 1)) { hi -= 1 }
+    let lo = hi
+    while lo > 0 && lsp_is_ident_byte(text.byte(lo - 1)) { lo -= 1 }
+    let word = text[lo..hi]
+    if word == "mut" || word == "move" { .Some(blood.lsp.ByteSpan.new(lo, at)) } else { .None }
+}
+
+/// Whether `lo..hi` is a whole argument: between `(` or `,` and `,` or `)`.
+priv fn lsp_is_argument(text: str, lo: u64, hi: u64) -> bool {
+    let a = lo
+    while a > 0 && (lsp_is_hspace(text.byte(a - 1)) || text.byte(a - 1) == '\n') { a -= 1 }
+    let b = hi
+    while b < text.len() && (lsp_is_hspace(text.byte(b)) || text.byte(b) == '\n') { b += 1 }
+    a > 0 && b < text.len() && (text.byte(a - 1) == '(' || text.byte(a - 1) == ',') && (text.byte(b) == ')' || text.byte(b) == ',')
+}
+
+/// Edits that make an argument pass the way the callee takes it, each with its title.
+priv fn lsp_convention_edits(text: str, arg: blood.lsp.ByteSpan, message: str) -> Vec<(str, blood.lsp.ByteSpan, str)> {
+    let value = arg.lo
+    // The reported span may or may not include the marker.
+    for marker in ["mut ", "move "] {
+        if text[arg.lo..arg.hi].starts_with(marker) { value = arg.lo + marker.len() }
+    }
+    let written = lsp_marker_before(text, value) ?? blood.lsp.ByteSpan.new(value, value)
+    if !lsp_is_argument(text, written.lo, arg.hi) { return [] }
+    let bare = written.lo == written.hi
+    if message.contains("drop `m") {
+        return if bare { [] } else { [("Remove ${text[written.lo..written.hi].trim()}", written, "")] }
+    }
+    if message.contains("the callee writes it") || message.contains("with `mut` at the call site") {
+        return [("Pass as mut", written, "mut ")]
+    }
+    if !message.contains("the callee keeps this argument") && !message.contains("with `move` at the call site") { return [] }
+    // A borrowed value cannot be moved out, so there only a copy helps.
+    if !bare || !message.contains("this argument is `view`") { return [("Pass with move", written, "move ")] }
+    // Only a name, a path or an element can take the suffix as it stands.
+    let depth = 0u64
+    for i in value..arg.hi {
+        let b = text.byte(i)
+        if b == '[' { depth += 1 } else if b == ']' && depth > 0 { depth -= 1 }
+        else if depth == 0 && !lsp_is_ident_byte(b) && b != '.' { return [] }
+    }
+    [("Pass a clone", blood.lsp.ByteSpan.new(arg.hi, arg.hi), ".clone()")]
+}
+
+/// Add the field a struct literal leaves out, with a typed hole for its value.
+priv fn lsp_field_edit(text: str, literal: blood.lsp.ByteSpan, message: str) -> Option<(str, blood.lsp.ByteSpan, str)> {
+    let tag = "missing_struct_field: "
+    let lo = (message.find(tag) ?? return .None) + tag.len()
+    let hi = lo
+    while hi < message.len() && lsp_is_ident_byte(message.byte(hi)) { hi += 1 }
+    if lo == hi { return .None }
+    let name = message[lo..hi].clone()
+    let body = text[literal.lo..literal.hi].clone()
+    let ts = blood.parse_lex(body) ?? return .None
+    let n = if ts.is_empty() { 0 } else { ts.len() - 1 }
+    let open = for i in 0..n { if ts[i].text == "{" { break i } } else { return .None }
+    let close = lsp_bracket_end(ts, n, open)
+    if close >= n { return .None }
+    let last = ts[close - 1]
+    let at = literal.lo + last.span.hi.to_u64()
+    let field = "$name: ${lsp_free_holes(text, name, 1)[0]}"
+    let added = if close == open + 1 { if text.byte(at) == '}' { " $field " } else { " $field" } }
+        else if ts[open + 1].newline {
+            let start = literal.lo + ts[open + 1].span.lo.to_u64()
+            let base = qv2_line_start(text, start)
+            "\n${text[base..start]}$field"
+        } else if last.text == "," { " $field" } else { ", $field" }
+    .Some(("Add $name", blood.lsp.ByteSpan.new(at, at), added))
+}
+
+priv fn lsp_call_fixes(doc: blood.lsp.OpenDoc, diag: blood.lsp.Diagnostic, enc: blood.lsp.PositionEncoding) -> Vec<blood.lsp.CodeAction> {
+    let code = diag.code ?? return []
+    let span = blood.lsp.range_to_span(doc.index, doc.text, diag.range, enc)
+    let edits: Vec<(str, blood.lsp.ByteSpan, str)> = []
+    if code == "convention_mismatch" { edits = lsp_convention_edits(doc.text, span, diag.message) }
+    if code == "missing_struct_field" && lsp_field_edit(doc.text, span, diag.message) is .Some(edit) { edits.push(edit) }
+    if lsp_param_edit(doc.text, span, code, diag.message) is .Some(edit) { edits.push((edit.0, blood.lsp.ByteSpan.new(edit.1, edit.1), edit.2)) }
+    [lsp_one_fix(doc, diag, e.0, e.1, lint_fix_eol(e.2, ws_line_ending(doc.text)), enc) for e in edits]
+}

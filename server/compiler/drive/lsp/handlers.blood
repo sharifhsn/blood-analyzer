@@ -688,7 +688,7 @@ priv fn lsp_backend_handle(
         .Hover { id, doc, byte_offset, token } => {
             lsp_ensure_roots(mut be)
             let result: Option<blood.lsp.Hover> = if !be.has_indexed {
-                .None
+                lsp_unchecked_hover(doc, byte_offset, be.encoding)
             } else if lsp_question_hover(be, doc, byte_offset) is .Some(found) {
                 .Some(found)
             } else if lsp_local_at(be, doc, byte_offset) is .Some((hit, decl)) {
@@ -722,7 +722,7 @@ priv fn lsp_backend_handle(
         .Definition { id, doc, byte_offset, token } => {
             lsp_ensure_roots(mut be)
             let result: Option<blood.lsp.Location> = if !be.has_indexed {
-                .None
+                lsp_unchecked_definition(doc, byte_offset, be.encoding)
             } else if lsp_local_at(be, doc, byte_offset) is .Some((_, decl)) {
                 let range = decl.span.to_range(doc.index, doc.text, be.encoding)
                 .Some(blood.lsp.Location { uri: doc.uri.clone(), range })

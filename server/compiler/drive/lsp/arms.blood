@@ -1,0 +1,174 @@
+/// The quick fix that writes the arms an incomplete `match` leaves out.
+namespace blood.drive;
+
+/// A `match` found in the text: its braces, where each arm starts, and the variants the arms name.
+priv struct LspArms {
+    priv open: u64
+    priv close: u64
+    priv starts: Vec<u64>
+    priv named: Vec<str>
+}
+
+/// Read the arms of the `match` starting at or around `off`. `None` when an arm takes every case.
+priv fn lsp_match_arms(ts: Vec<blood.LexToken>, n: u64, off: u64) -> Option<LspArms> {
+    let head: Option<u64> = .None
+    for i in 0..n {
+        if ts[i].span.lo.to_u64() > off { break }
+        if ts[i].text == "match" { head = .Some(i) }
+    }
+    let open = (head ?? return .None) + 1
+    while open < n && ts[open].text != "{" {
+        open = if lsp_opens(ts[open].text) { lsp_bracket_end(ts, n, open) + 1 } else { open + 1 }
+    }
+    let close = if open < n { lsp_bracket_end(ts, n, open) } else { n }
+    if close >= n || ts[close].span.hi.to_u64() <= off { return .None }
+    let out = LspArms { open, close, starts: [], named: [] }
+    let i = open + 1
+    let start = i
+    while i < close {
+        let text = ts[i].text
+        if text == "," { i += 1; start = i; continue }
+        if ts[i].newline && text != "|" && ts[i - 1].text != "|" { start = i }
+        if text == "=>" {
+            if !lsp_read_arm(ts, start, i, mut out) { return .None }
+            out.starts.push(start)
+        }
+        i = if lsp_opens(text) { lsp_bracket_end(ts, n, i) + 1 } else { i + 1 }
+    }
+    if out.named.is_empty() { .None } else { .Some(out) }
+}
+
+/// Record the variants in `ts[lo..hi]`, a pattern with an optional guard. False for a catch-all.
+priv fn lsp_read_arm(ts: Vec<blood.LexToken>, lo: u64, hi: u64, mut out: LspArms) -> bool {
+    let guarded = for k in lo..hi { if ts[k].text == "if" { break true } } else { false }
+    let k = lo
+    while k < hi && ts[k].text != "if" {
+        let dotted = false
+        let name = ""
+        while k < hi && (ts[k].text == "." || lsp_is_ident_byte(ts[k].text.byte(0))) && ts[k].text != "if" {
+            if ts[k].text == "." { dotted = true } else { name = ts[k].text.clone() }
+            k += 1
+        }
+        if !dotted || name == "" { return guarded }
+        if k < hi && lsp_opens(ts[k].text) { k = lsp_bracket_end(ts, hi, k) + 1 }
+        if !out.named.contains(name) { out.named.push(name) }
+        if k < hi && ts[k].text == "|" { k += 1 } else { break }
+    }
+    true
+}
+
+priv fn lsp_arm_pattern(v: LspVariant) -> str {
+    if v.fields.is_empty() { return ".${v.name}" }
+    // Fields given by position are named "0", "1" and so on.
+    if v.fields[0].name != "0" { return ".${v.name} { .. }" }
+    let blanks: Vec<str> = ["_" for _ in v.fields]
+    let inner = std.text.join(blanks, ", ")
+    ".${v.name}($inner)"
+}
+
+/// The cases the compiler lists in "no arm matches `A`, `B`; add an arm for each".
+priv fn lsp_missing_names(message: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let tag = "no arm matches `"
+    let lo = (message.find(tag) ?? return out) + tag.len()
+    while true {
+        let hi = message.find_from("`", lo) ?? break
+        out.push(message[lo..hi].clone())
+        if !message[hi..message.len()].starts_with("`, `") { break }
+        lo = hi + 4
+    }
+    out
+}
+
+/// Patterns for `missing` when `variants` has all of them and every variant the arms name.
+priv fn lsp_enum_patterns(variants: Vec<LspVariant>, named: Vec<str>, missing: Vec<str>) -> Option<Vec<str>> {
+    for name in named {
+        let has = for v in variants { if v.name == name { break true } } else { false }
+        if !has { return .None }
+    }
+    let out: Vec<str> = []
+    for name in missing {
+        for v in variants { if v.name == name { out.push(lsp_arm_pattern(v)); break } }
+    }
+    if out.len() == missing.len() { .Some(out) } else { .None }
+}
+
+/// Patterns for the `std` enums whose variants need no import.
+priv fn lsp_std_patterns(named: Vec<str>, missing: Vec<str>) -> Option<Vec<str>> {
+    let sets: Vec<Vec<str>> = [["Some", "None"], ["Ok", "Err"], ["Less", "Equal", "Greater"]]
+    for set in sets {
+        let fits = for name in named { if !set.contains(name) { break false } } else { true }
+        let has = for name in missing { if !set.contains(name) { break false } } else { true }
+        if !fits || !has { continue }
+        return .Some([if name == "Some" || name == "Ok" || name == "Err" { ".$name(_)" } else { ".$name" } for name in missing])
+    }
+    .None
+}
+
+/// `count` typed holes named after `base` that `text` does not use yet: two holes with one name are an error.
+priv fn lsp_free_holes(text: str, base: str, count: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let k = 1u64
+    while out.len() < count {
+        let hole = if k == 1 { "$$$base" } else { "$$$base$k" }
+        k += 1
+        let from = 0u64
+        let taken = loop {
+            let at = text.find_from(hole, from) ?? break false
+            from = at + hole.len()
+            if from == text.len() || !lsp_is_ident_byte(text.byte(from)) { break true }
+        }
+        if !taken { out.push(hole) }
+    }
+    out
+}
+
+/// The text to insert for `patterns`, and where.
+priv fn lsp_missing_arms(text: str, ts: Vec<blood.LexToken>, arms: LspArms, patterns: Vec<str>) -> (u64, str) {
+    let first = ts[arms.starts[0]]
+    let last = ts[arms.close - 1]
+    let holes = lsp_free_holes(text, "todo", patterns.len())
+    let out = ""
+    if first.newline {
+        let lo = first.span.lo.to_u64()
+        let base = lo
+        while base > 0 && text.byte(base - 1) != '\n' { base -= 1 }
+        let indent = text[base..lo].clone()
+        // Each new body is a typed hole, so the compiler says what type belongs there.
+        for k in 0..patterns.len() { out.push("\n$indent${patterns[k]} => ${holes[k]}") }
+    } else {
+        for k in 0..patterns.len() { out.push(", ${patterns[k]} => ${holes[k]}") }
+    }
+    if last.text == "," && !first.newline { out = out[1..out.len()].clone() }
+    (last.span.hi.to_u64(), out)
+}
+
+/// `defs` are the project's declarations, or none when there is only this text.
+priv fn lsp_arms_fix(defs: Vec<LspDefInfo>, doc: blood.lsp.OpenDoc, diag: blood.lsp.Diagnostic, off: u64, enc: blood.lsp.PositionEncoding) -> Option<blood.lsp.CodeAction> {
+    let missing = lsp_missing_names(diag.message)
+    if missing.is_empty() { return .None }
+    let ts = blood.parse_lex(doc.text) ?? return .None
+    let n = if ts.is_empty() { 0 } else { ts.len() - 1 }
+    let arms = lsp_match_arms(ts, n, off) ?? return .None
+    // The open file first: the project index is empty when a file is opened with the error in it.
+    let found: Vec<Vec<str>> = []
+    let here: Vec<str> = []
+    if (try blood.parse(doc.text)) is .Ok(tree) {
+        for item in tree.items {
+            if !(item.kind is .Enum { .. }) { continue }
+            here.push(blood.declared_join(item.ns, item.name))
+            if lsp_enum_patterns(lsp_surface_variants(tree, item, true), arms.named, missing) is .Some(fit) { found.push(fit) }
+        }
+    }
+    for d in defs {
+        if d.tag != "enum" || (d.private && d.is_upstream_std) || here.contains(d.display) { continue }
+        if lsp_enum_patterns(d.variants, arms.named, missing) is .Some(fit) { found.push(fit) }
+    }
+    if lsp_std_patterns(arms.named, missing) is .Some(fit) { found.push(fit) }
+    // Enums that would be written differently leave no safe choice.
+    if found.is_empty() { return .None }
+    for other in found { if other != found[0] { return .None } }
+    let (at, added) = lsp_missing_arms(doc.text, ts, arms, found[0])
+    let title = if missing.len() == 1 { "Add the missing arm" } else { "Add ${missing.len()} missing arms" }
+    .Some(lsp_one_fix(doc, diag, title, blood.lsp.ByteSpan.new(at, at), lint_fix_eol(added, ws_line_ending(doc.text)), enc))
+}

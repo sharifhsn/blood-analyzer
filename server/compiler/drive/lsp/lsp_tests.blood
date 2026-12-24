@@ -3412,11 +3412,267 @@ test "lsp_backend: signature help follows chained fields, calls and impl methods
     }
 }
 
+priv fn lt_widen(text: str, word: str, names: Vec<str>) -> str {
+    let (at, added) = lsp_widen_signature(text, lt_find_byte(text, "HERE"), word, names) ?? return ""
+    "${text[0..at]}$added${text[at..text.len()]}"
+}
+
+test "signature fixes keep the clauses in order" {
+    assert lt_widen("fn f() { HERE }", "fails", ["E"]) == "fn f() fails { E } { HERE }"
+    assert lt_widen("fn f(a: A) -> u64 { HERE }", "needs", ["S"]) == "fn f(a: A) -> u64 needs { S } { HERE }"
+    assert lt_widen("fn f() needs { S } { HERE }", "fails", ["E"]) == "fn f() needs { S } fails { E } { HERE }"
+    assert lt_widen("fn f() fails { E } { HERE }", "needs", ["S"]) == "fn f() needs { S } fails { E } { HERE }"
+    assert lt_widen("fn f() fails { E } { HERE }", "fails", ["E", "F.G"]) == "fn f() fails { E, F.G } { HERE }"
+    assert lt_widen("fn f() -> u64 ensures { r => r > 0 } { HERE }", "fails", ["E"]) == "fn f() -> u64 fails { E } ensures { r => r > 0 } { HERE }"
+    assert lt_widen("fn a() { }\nfn b() { HERE }\nfn c() { }", "fails", ["E"]) == "fn a() { }\nfn b() fails { E } { HERE }\nfn c() { }"
+    assert lt_widen("fn f(a: A) -> view str from { a } { HERE }", "fails", ["E"]) == "fn f(a: A) -> view str from { a } fails { E } { HERE }"
+    assert lt_widen("fn f() fails {\n    A\n    B.C\n} { HERE }", "fails", ["B.C", "D"]) == "fn f() fails {\n    A\n    B.C, D\n} { HERE }"
+    assert lt_widen("fn f(n: u64) requires n < 9 { HERE }", "fails", ["E"]) == "fn f(n: u64) fails { E } requires n < 9 { HERE }"
+    // Not the reader's to change: a trait's method, `main`'s services, code outside any function.
+    assert lt_widen("impl T for A { fn f() { HERE } }", "fails", ["E"]) == ""
+    assert lt_widen("fn main() { HERE }", "needs", ["S"]) == ""
+    assert lt_widen("test \"t\" { HERE }", "fails", ["E"]) == ""
+    // The compiler's own sentences, as the editor receives them.
+    assert lsp_unhandled_errors("rejected unhandled_failure: `app.load` raises `app.A`, `std.NotFound`, which are not handled here — write `try ...`, or handle them with `catch`") == ["app.A", "std.NotFound"]
+    assert lsp_unhandled_errors("rejected undeclared_failure: `app.A` is not handled here — write `try ...`, or handle it with `catch`") == ["app.A"]
+    assert lsp_unhandled_errors("rejected unhandled_failure: `app.load` is not handled here — write `try ...`").is_empty()
+    assert lsp_missing_service("this call needs `std.sys.Fs`, which the enclosing definition does not hold — write `needs { std.sys.Fs }` on it, or provide it at the root") == ["std.sys.Fs"]
+    assert lsp_short_name("app", "app.A") == "A" && lsp_short_name("app", "app.b.A") == "app.b.A" && lsp_short_name("app", "std.NotFound") == "std.NotFound"
+    assert lsp_unhandled_errors("`f` raises `A<u8>`, which is not handled here").is_empty()
+}
+
+test "lsp_backend: an undeclared error can be added to the signature" {
+    if std.os.target_os() > 1u8 { return }
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+        let root = std.os.temp_dir(sse_tmp(), "blood-lsp-signature")?
+        defer { std.os.remove_all(root) ?? () }
+        lt_put("$root/package.blood", "Package { name: \"demo\" }\n")?
+        let src = "namespace demo\n\npub enum Bad { Empty }\n\npub fn load() -> u64 fails { Bad } {\n    fail Bad.Empty\n}\n\npub fn run() -> u64 {\n    load()?\n}\n"
+        lt_put("$root/main.blood", src)?
+        let uri = blood.lsp.path_to_uri("$root/main.blood")?
+        let be = lsp_backend_new(LspBackendConfig { root: root.clone(), identity: k2r_identity()? })
+        defer lsp_backend_close(mut be)
+        let doc = lt_doc(uri.clone(), 1, src.clone())
+        let _ = lsp_backend_handle(mut be, .DidOpen { doc: doc.clone() })
+        let whole = blood.lsp.ByteSpan.new(0, src.len()).to_range(doc.index, src, be.encoding)
+        // The enum gets a lint suggestion of its own.
+        let actions: Vec<blood.lsp.CodeAction> = [a.clone() for a in lsp_actions(be, doc, whole) if a.title.ends_with("fails")]
+        assert actions.len() == 1
+        assert actions[0].title == "Add Bad to fails"
+        let edits = actions[0].edit.changes.get_cloned(uri) ?? []
+        assert edits.len() == 1 && edits[0].new_text == " fails { Bad }"
+        let at = doc.index.position_to_offset(src, edits[0].range.start, be.encoding)
+        assert src[0..at].ends_with("pub fn run() -> u64")
+    }
+}
+
+/// Apply each fix the server offers for `src`, apart from lint's, and return its title and the new text.
+priv fn lt_fixes(name: str, src: str) -> Vec<(str, str)> needs { std.os.Libc, std.sys.Fs, std.sys.Process } {
+    let root = std.os.temp_dir(sse_tmp(), name) ?? return []
+    defer { std.os.remove_all(root) ?? () }
+    lt_put("$root/package.blood", "Package { name: \"demo\" }\n") ?? return []
+    lt_put("$root/main.blood", src) ?? return []
+    let uri = blood.lsp.path_to_uri("$root/main.blood") ?? return []
+    let be = lsp_backend_new(LspBackendConfig { root: root.clone(), identity: k2r_identity() ?? return [] })
+    defer lsp_backend_close(mut be)
+    let doc = lt_doc(uri.clone(), 1, src.clone())
+    let _ = lsp_backend_handle(mut be, .DidOpen { doc: doc.clone() })
+    let out: Vec<(str, str)> = []
+    for action in lsp_actions(be, doc, blood.lsp.ByteSpan.new(0, src.len()).to_range(doc.index, src, be.encoding)) {
+        if action.title == "Derive Copy" { continue }
+        for edit in action.edit.changes.get_cloned(uri) ?? [] {
+            let span = blood.lsp.range_to_span(doc.index, src, edit.range, be.encoding)
+            out.push((action.title.clone(), "${src[0..span.lo]}${edit.new_text}${src[span.hi..src.len()]}"))
+        }
+    }
+    out
+}
+
+test "lsp_backend: arguments and struct literals have quick fixes" {
+    if std.os.target_os() > 1u8 { return }
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+        let head = "namespace demo\n\npub struct Box { pub n: u64, pub m: u64 }\npub fn bump(mut b: Box) { b.n += 1 }\npub fn read(b: Box) -> u64 { b.n }\n"
+        let mutable = lt_fixes("blood-lsp-mut", "${head}pub fn go() {\n    let b = Box { n: 1, m: 2 }\n    bump(b)\n}\n")
+        assert mutable.len() == 1 && mutable[0].0 == "Pass as mut" && mutable[0].1.contains("bump(mut b)")
+        let dropped = lt_fixes("blood-lsp-drop", "${head}pub fn go() -> u64 {\n    let b = Box { n: 1, m: 2 }\n    read(mut b)\n}\n")
+        assert dropped.len() == 1 && dropped[0].0 == "Remove mut" && dropped[0].1.contains("read(b)")
+        let field = lt_fixes("blood-lsp-field", "${head}pub fn go() -> Box { Box { n: 1 } }\n")
+        assert field.len() == 1 && field[0].0 == "Add m" && field[0].1.contains("Box { n: 1, m: $$m }")
+    }
+}
+
+test "name fixes take the compiler's suggestion" {
+    let std_edit = lsp_name_edit("f(std.swap)", blood.lsp.ByteSpan.new(2, 10), "unbound_name", "std.swap is not bound; did you mean std.Vec.swap or std.buf.swap or std.mem.swap?", "app")
+    assert std_edit is .Some(e) && e.0 == blood.lsp.ByteSpan.new(2, 10) && e.1 == ["std.Vec.swap", "std.buf.swap", "std.mem.swap"]
+    let own = lsp_name_edit("gret()", blood.lsp.ByteSpan.new(0, 4), "unbound_name", "gret is not bound; did you mean app.greet?", "app")
+    assert own is .Some(e) && e.1 == ["greet"]
+    let method = lsp_name_edit("s.lenn()", blood.lsp.ByteSpan.new(0, 8), "dot_call", "no method `lenn` on `str` (available: `len`; did you mean `len`?)", "app")
+    assert method is .Some(e) && e.0 == blood.lsp.ByteSpan.new(2, 6) && e.1 == ["len"]
+    let field = lsp_name_edit("p.nmes.len()", blood.lsp.ByteSpan.new(0, 6), "unknown_field", "rejected unknown_field: no `nmes` field on demo.Panel: did you mean `names`? it has `names`", "app")
+    assert field is .Some(e) && e.0 == blood.lsp.ByteSpan.new(2, 6) && e.1 == ["names"]
+    // Two calls with the same wrong name: which one is meant is not certain.
+    assert lsp_name_edit("a.x(b.x())", blood.lsp.ByteSpan.new(0, 10), "dot_call", "no method `x` (did you mean `y`?)", "app") is .None
+    assert lsp_name_edit("gret()", blood.lsp.ByteSpan.new(0, 4), "unbound_name", "gret is not bound", "app") is .None
+}
+
+test "a parameter fix marks the parameter that is written or moved" {
+    let src = "fn f(a: P, mut b: P) -> u64 needs { S } {\n    a.x = 1\n    b.x\n}"
+    let at = lt_find_byte(src, "a.x")
+    let written = lsp_param_edit(src, blood.lsp.ByteSpan.new(at, at + 3), "cannot_mutate_immutable_borrow", "param")
+    assert written is .Some(e) && e.0 == "Mark parameter a as mut" && e.1 == 5 && e.2 == "mut "
+    let moved = lsp_param_edit(src, blood.lsp.ByteSpan.new(at, at + 3), "moved_read_param", "parameter 1 is a read borrow; its value is moved")
+    assert moved is .Some(e) && e.0 == "Mark parameter a as move" && e.1 == 5
+    // The second one is marked already.
+    assert lsp_param_edit(src, blood.lsp.ByteSpan.new(at, at + 3), "moved_read_param", "parameter 2 is a read borrow") is .None
+    // Anything that may reuse the name leaves it unclear which one is meant.
+    let bodies: Vec<str> = [
+        "for a in xs { a.x = 1 }", "match o { .Some(a) => a.x = 1 }", "each { a => a.x = 1 }", "if o is .Some(a) { a.x = 1 }",
+    ]
+    for body in bodies {
+        let text = "fn f(a: P) {\n    $body\n}"
+        let use_at = lt_find_byte(text, "a.x")
+        assert lsp_param_edit(text, blood.lsp.ByteSpan.new(use_at, use_at + 3), "cannot_mutate_immutable_borrow", "") is .None
+    }
+}
+
+test "one source gets the same fixes without a project" {
+    let src = "namespace app\n\npub enum E { A }\n\npub fn load() fails { E } { fail .A }\n\npub fn run() { load()? }\n"
+    let at = src.find("load()?")?
+    let fixes = lsp_source_fixes(src, "unhandled_failure", "`app.load` raises `app.E`, which is not handled here", at, at + 7)
+    assert fixes.contains("\"title\":\"Add E to fails\"") && fixes.contains(" fails { E }")
+    assert lsp_source_fixes(src, "unhandled_failure", "", at, at) == "[]"
+    assert lsp_source_fixes("é", "unbound_name", "", 1, 1) == "[]"
+    assert lsp_source_selection("f(a)", 2).starts_with("[[2,3],")
+}
+
+test "argument fixes only touch a whole argument" {
+    let borrowed = "`app.f` takes argument 1 by `move`, but this argument is `view`; the callee keeps this argument: write `move` on it, or `.clone()` it"
+    let edits = lsp_convention_edits("f(a, b.c)", blood.lsp.ByteSpan.new(5, 8), borrowed)
+    assert edits.len() == 1 && edits[0].2 == ".clone()"
+    assert lsp_convention_edits("f(xs[i + 1])", blood.lsp.ByteSpan.new(2, 11), borrowed).len() == 1
+    assert lsp_convention_edits("f(a + b)", blood.lsp.ByteSpan.new(2, 7), borrowed).is_empty()
+    assert lsp_convention_edits("a.g()", blood.lsp.ByteSpan.new(0, 1), borrowed).is_empty()
+    let marked = lsp_convention_edits("f(mut a)", blood.lsp.ByteSpan.new(6, 7), "takes argument 1 by `move`, but this argument is `mut`; the callee keeps this argument: write `move` on it, or `.clone()` it")
+    assert marked.len() == 1 && marked[0].1 == blood.lsp.ByteSpan.new(2, 6) && marked[0].2 == "move "
+    let read = lsp_convention_edits("f(move a)", blood.lsp.ByteSpan.new(7, 8), "takes argument 1 by `view`, but this argument is `move`; the callee only reads it: drop `move`/`mut`")
+    assert read.len() == 1 && read[0].0 == "Remove move" && read[0].2 == ""
+    let empty = lsp_field_edit("P { }", blood.lsp.ByteSpan.new(0, 5), "rejected missing_struct_field: x")
+    assert empty is .Some(e) && e.0 == "Add x" && e.2 == " x: $$x"
+}
+
+priv fn lt_fill(text: str, missing: Vec<str>) -> str {
+    let ts = blood.parse_lex(text) ?? return ""
+    let arms = lsp_match_arms(ts, ts.len() - 1, lt_find_byte(text, "match")) ?? return ""
+    let named = LspPayload { name: "limit", owner: "u64", param: .None }
+    let first = LspPayload { name: "0", owner: "u64", param: .None }
+    let variants: Vec<LspVariant> = [
+        LspVariant { name: "A", fields: [] }, LspVariant { name: "B", fields: [first] }, LspVariant { name: "C", fields: [named] },
+    ]
+    let patterns = lsp_enum_patterns(variants, arms.named, missing) ?? return ""
+    let (at, added) = lsp_missing_arms(text, ts, arms, patterns)
+    "${text[0..at]}$added${text[at..text.len()]}"
+}
+
+test "missing match arms follow the ones already there" {
+    assert lsp_missing_names("rejected non_exhaustive_match: no arm matches `B`, `C`; add an arm for each, or a `_ =>` arm") == ["B", "C"]
+    assert lsp_missing_names("the `match` has no arm for a case").is_empty()
+    assert lt_fill("match x {\n    .A => 1\n}", ["B", "C"]) == "match x {\n    .A => 1\n    .B(_) => $$todo\n    .C { .. } => $$todo2\n}"
+    assert lt_fill("match x { .A | .C { .. } => 1 }", ["B"]) == "match x { .A | .C { .. } => 1, .B(_) => $$todo }"
+    assert lt_fill("match f(a) {\n    T.A => { 1 }\n    T.B(n) => n,\n}", ["C"]) == "match f(a) {\n    T.A => { 1 }\n    T.B(n) => n,\n    .C { .. } => $$todo\n}"
+    // Only what the compiler lists: these two arms cover B together.
+    assert lt_fill("match x {\n    .B(true) => 1\n    .B(false) => 2\n}", ["A"]) == "match x {\n    .B(true) => 1\n    .B(false) => 2\n    .A => $$todo\n}"
+    // Each hole needs a name of its own in the file.
+    assert lsp_free_holes("f($$todo, $$todo3x)", "todo", 2) == ["$$todo2", "$$todo3"]
+    // Another enum, or an arm that takes every case.
+    assert lt_fill("match x { .D => 1 }", ["A"]) == ""
+    assert lt_fill("match x { .A => 1, _ => 2 }", ["B"]) == ""
+    assert lsp_std_patterns(["Ok"], ["Err"]) == .Some([".Err(_)"])
+    assert lsp_std_patterns(["Some"], ["None"]) == .Some([".None"])
+    assert lsp_std_patterns(["Ok"], ["Busy"]) is .None
+}
+
+test "lsp_backend: missing arms are filled with typed holes" {
+    if std.os.target_os() > 1u8 { return }
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+        let root = std.os.temp_dir(sse_tmp(), "blood-lsp-arms")?
+        defer { std.os.remove_all(root) ?? () }
+        lt_put("$root/package.blood", "Package { name: \"demo\" }\n")?
+        let src = "namespace demo\n\npub enum Shape { Dot, Line(u64), Box { side: u64 } }\n\npub fn size(s: Shape) -> u64 {\n    match s {\n        .Dot => 0\n    }\n}\n"
+        lt_put("$root/main.blood", src)?
+        let uri = blood.lsp.path_to_uri("$root/main.blood")?
+        let be = lsp_backend_new(LspBackendConfig { root: root.clone(), identity: k2r_identity()? })
+        defer lsp_backend_close(mut be)
+        let doc = lt_doc(uri.clone(), 1, src.clone())
+        let _ = lsp_backend_handle(mut be, .DidOpen { doc: doc.clone() })
+        let whole = blood.lsp.ByteSpan.new(0, src.len()).to_range(doc.index, src, be.encoding)
+        let actions: Vec<blood.lsp.CodeAction> = [a.clone() for a in lsp_actions(be, doc, whole) if a.title.contains("arm")]
+        assert actions.len() == 1
+        assert actions[0].title == "Add 2 missing arms"
+        let edits = actions[0].edit.changes.get_cloned(uri) ?? []
+        assert edits.len() == 1
+        assert edits[0].new_text == "\n        .Line(_) => $$todo\n        .Box { .. } => $$todo2"
+        // What it writes is accepted, apart from the holes left to fill.
+        let at = doc.index.position_to_offset(src, edits[0].range.start, be.encoding)
+        let next = "${src[0..at]}${edits[0].new_text}${src[at..src.len()]}"
+        let _ = lsp_backend_handle(mut be, .DidChange { doc: lt_doc(uri.clone(), 2, next) })
+        let left = be.diagnostics.get_cloned(uri) ?? []
+        assert left.len() > 0
+        for d in left {
+            let code = d.code ?? "no code"
+            // Compare the message too, so that a failure shows it.
+            if d.severity == .Some(1) && code != "typed_hole" { assert d.message == "" }
+        }
+    }
+}
+
+test "lsp_backend: a file opened with an error still has hovers and definitions" {
+    if std.os.target_os() > 1u8 { return }
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+        let root = std.os.temp_dir(sse_tmp(), "blood-lsp-unchecked")?
+        defer { std.os.remove_all(root) ?? () }
+        lt_put("$root/package.blood", "Package { name: \"demo\" }\n")?
+        let src = "namespace demo\n\n/// A side panel.\npub struct Panel { pub width: u64 }\n\npub fn open(p: Panel) -> Missing { p.width }\n"
+        lt_put("$root/main.blood", src)?
+        let uri = blood.lsp.path_to_uri("$root/main.blood")?
+        let be = lsp_backend_new(LspBackendConfig { root: root.clone(), identity: k2r_identity()? })
+        defer lsp_backend_close(mut be)
+        let _ = lsp_backend_handle(mut be, .DidOpen { doc: lt_doc(uri.clone(), 1, src.clone()) })
+        assert !be.has_indexed
+        assert (be.diagnostics.get_cloned(uri) ?? []).len() > 0
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "Panel)") + 1, "pub struct Panel", "A side panel.")
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "p.width") + 3, "width: u64", "Field")
+        let found = lsp_unchecked_definition(lt_doc(uri.clone(), 1, src.clone()), lt_find_byte(src, "Panel)") + 1, be.encoding)
+        lt_assert_loc_at(found, uri, src, lt_find_byte(src, "Panel {"), 5)
+    }
+}
+
+test "selections grow from a name to the file" {
+    let src = "fn f(p: P) {\n    let a = go(1, p.size.width)\n    a\n}\n"
+    let grown: Vec<str> = [src[s.lo..s.hi].clone() for s in lsp_selection_spans(src, lt_find_byte(src, "width") + 2)]
+    assert grown == [
+        "width", "p.size.width", "1, p.size.width", "(1, p.size.width)", "let a = go(1, p.size.width)",
+        "let a = go(1, p.size.width)\n    a", "{\n    let a = go(1, p.size.width)\n    a\n}",
+        src[0..src.len() - 1].clone(), src.clone(),
+    ]
+    let call = lsp_selection_spans(src, lt_find_byte(src, "go("))
+    assert src[call[1].lo..call[1].hi] == "go(1, p.size.width)"
+    // An unclosed call still grows to the end of what is there.
+    let open = lsp_selection_spans("fn f() { go(1, a", 15)
+    assert open.len() > 2 && open[open.len() - 1].lo == 0
+    assert lsp_selection_spans("", 0).len() == 1
+    // A blank line selects what is around it, never the statement below.
+    let gap = "fn f() {\n\n    let x = 1\n}\n"
+    for s in lsp_selection_spans(gap, 9) { assert s.lo <= 9 && 9 <= s.hi }
+    assert lsp_selection_spans("fn f() { }\n\n", 12).len() == 1
+}
+
 test "lsp_backend: values lead to their types, traits and types to their impls" {
     if std.os.target_os() > 1u8 { return }
     assert lsp_impl_parts("impl<T: demo.Show> demo.Show for demo.Row<T>") == .Some(("demo.Show", "demo.Row"))
     assert lsp_written_return("fn f(g: u64 -> str) -> demo.Row fails { demo.Bad }") == "demo.Row"
     assert lsp_written_return("fn f()") == ""
+    assert lsp_written_return("fn f(g: u8 -> demo.Row)") == ""
+    assert lsp_written_return("fn f() -> u64 ensures { r => r > 0 }") == "u64"
     provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
         let root = std.os.temp_dir(sse_tmp(), "blood-lsp-goto")?
         defer { std.os.remove_all(root) ?? () }

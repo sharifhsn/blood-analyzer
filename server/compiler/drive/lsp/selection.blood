@@ -1,0 +1,108 @@
+/// Growing selections around a position, from the tokens alone so they work in unfinished code.
+namespace blood.drive;
+
+priv fn lsp_opens(text: str) -> bool { text == "(" || text == "[" || text == "{" }
+priv fn lsp_closes(text: str) -> bool { text == ")" || text == "]" || text == "}" }
+
+/// The bracket pairs around token `at`, innermost first. A missing close ends at `n`.
+priv fn lsp_brackets_around(ts: Vec<blood.LexToken>, n: u64, at: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let depth = 0u64
+    let i = at
+    while i > 0 {
+        i -= 1
+        if lsp_closes(ts[i].text) { depth += 1; continue }
+        if !lsp_opens(ts[i].text) { continue }
+        if depth > 0 { depth -= 1; continue }
+        out.push((i, lsp_bracket_end(ts, n, i)))
+    }
+    out
+}
+
+priv fn lsp_bracket_end(ts: Vec<blood.LexToken>, n: u64, open: u64) -> u64 {
+    let depth = 0u64
+    for i in open..n {
+        if lsp_opens(ts[i].text) { depth += 1 }
+        else if lsp_closes(ts[i].text) {
+            depth -= 1
+            if depth == 0 { return i }
+        }
+    }
+    n
+}
+
+/// The argument, field or statement holding token `at` in `lo..hi`. Commas split it, and so do
+/// new lines when `lines` is set, except before a chained `.`.
+priv fn lsp_selection_part(ts: Vec<blood.LexToken>, lo: u64, hi: u64, at: u64, lines: bool) -> (u64, u64) {
+    let from = lo
+    let depth = 0u64
+    for i in lo..hi {
+        let text = ts[i].text
+        if depth == 0 {
+            if text == "," {
+                if i >= at { return (from, i) }
+                from = i + 1
+                continue
+            }
+            if lines && i > from && ts[i].newline && text != "." && !lsp_closes(text) {
+                if i > at { return (from, i) }
+                from = i
+            }
+        }
+        if lsp_opens(text) { depth += 1 } else if lsp_closes(text) && depth > 0 { depth -= 1 }
+    }
+    (from, hi)
+}
+
+/// Spans from the token at `off` out to the whole file, each strictly larger than the one before.
+priv fn lsp_selection_spans(text: str, off: u64) -> Vec<blood.lsp.ByteSpan> {
+    let all = blood.lsp.ByteSpan.new(0, text.len())
+    let ts = blood.parse_lex(text) ?? return [all]
+    // The lexer ends with an empty token.
+    let n = if ts.is_empty() { 0 } else { ts.len() - 1 }
+    if n == 0 { return [all] }
+    let at = 0u64
+    while at + 1 < n && ts[at].span.hi.to_u64() < off { at += 1 }
+    // Between two touching tokens, take the name rather than the punctuation.
+    if at + 1 < n && ts[at + 1].span.lo.to_u64() == off && !lsp_is_ident_byte(ts[at].text.byte(0)) { at += 1 }
+    let runs: Vec<(u64, u64)> = []
+    if ts[at].span.lo.to_u64() <= off {
+        runs.push((at, at + 1))
+        if lsp_is_ident_byte(ts[at].text.byte(0)) {
+            let lo = at
+            while lo >= 2 && ts[lo - 1].text == "." && lsp_is_ident_byte(ts[lo - 2].text.byte(0)) { lo -= 2 }
+            runs.push((lo, at + 1))
+            if at + 1 < n && ts[at + 1].text == "(" && !ts[at + 1].newline {
+                let end = lsp_bracket_end(ts, n, at + 1)
+                runs.push((lo, if end < n { end + 1 } else { n }))
+            }
+        }
+    }
+    for pair in lsp_brackets_around(ts, n, at) {
+        let (open, close) = pair
+        if at > open && at < close {
+            runs.push(lsp_selection_part(ts, open + 1, close, at, ts[open].text == "{"))
+            runs.push((open + 1, close))
+        }
+        runs.push((open, if close < n { close + 1 } else { n }))
+    }
+    runs.push(lsp_selection_part(ts, 0, n, at, true))
+    let out: Vec<blood.lsp.ByteSpan> = []
+    for run in runs {
+        if run.0 >= run.1 { continue }
+        let span = blood.lsp.ByteSpan.new(ts[run.0].span.lo.to_u64(), ts[run.1 - 1].span.hi.to_u64())
+        // On a blank line or in a comment, the nearest token does not hold the cursor.
+        if off < span.lo || off > span.hi { continue }
+        lsp_push_wider(mut out, span)
+    }
+    lsp_push_wider(mut out, all)
+    out
+}
+
+priv fn lsp_push_wider(mut out: Vec<blood.lsp.ByteSpan>, span: blood.lsp.ByteSpan) {
+    if !out.is_empty() {
+        let last = out[out.len() - 1]
+        if span.lo > last.lo || span.hi < last.hi || (span.lo == last.lo && span.hi == last.hi) { return }
+    }
+    out.push(span)
+}
