@@ -1,0 +1,18 @@
+{
+  "id": "blood-analyzer",
+  "name": "Blood Analyzer",
+  "programArgs": {
+    "default": "blood-analyzer"
+  },
+  "fileTypeMappings": [
+    {
+      "fileType": {
+        "name": "Blood",
+        "patterns": [
+          "*.blood"
+        ]
+      },
+      "languageId": "blood"
+    }
+  ]
+}
