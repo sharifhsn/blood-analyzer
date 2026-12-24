@@ -148,9 +148,16 @@ priv fn lsp_signature_help(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64)
         for scope in tree.scopes { if scope.span.lo.to_u64() < off { ns = scope.ns.clone() } }
         let bindings = lsp_visible_bindings(mut be, doc, tree, ns, off)
         if owner == "" && bindings.contains_str(name) { return .None }
-        if owner != "" && bindings.get_cloned_str(owner) is .Some(ty) {
-            if ty == "" { return .None }
-            owner = ty
+        if owner != "" {
+            if lsp_chain_type(be, tree, ns, bindings, owner.clone().split(".")) is .Some(ty) {
+                if ty == "" { return .None }
+                owner = ty
+                instance = true
+            }
+        } else if head > 0 && ts[head - 1].text == "." {
+            // `inbox.first().push(`: the receiver is a value without a name.
+            owner = lsp_receiver_owner(mut be, tree, ns, bindings, ts[head - 1].span.lo.to_u64(), name)
+            if owner == "" { return .None }
             instance = true
         }
         for item in tree.items {
@@ -176,6 +183,16 @@ priv fn lsp_signature_help(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64)
         }
         if d.tag == "service" && (owner == d.display || blood.declared_join(ns, owner) == d.display) {
             return lsp_service_signature(d, name, active)
+        }
+    }
+    if instance {
+        // Methods written in an impl, such as `fn total` in `impl Measured for Panel`.
+        let found = LspSuggestions { prefix: name.clone() }
+        lsp_suggest_members(be, mut found, lsp_owner_path(be, ns, owner))
+        for item in found.items {
+            if item.label != name || item.kind != 2 { continue }
+            let docs = if item.documentation is .Some(d) { d.value.clone() } else { "" }
+            return lsp_signature(item.detail, docs, true, active)
         }
     }
     if be.std_members.get_cloned_str(owner) is .Some(members) {

@@ -260,6 +260,15 @@ priv fn lsp_refresh_attempt(mut be: LspBackend, recover: bool) -> blood.lsp.LspR
         patch = be.std_lib.overlay(mut disk, be.cfg.root, std_cache, cmd, mut owner, capture.delta, workers, program.names, mut decls, mut sites)
         overlay_used = patch is .Some(_)
     }
+    if patch is .None && !using_scratch && request.upstream is .Some(_) && owner.owner().generation.value != 0u64 {
+        // The accepted store would import the library again with every edit. A scratch store
+        // mounts it instead, as in a project that was never checked.
+        be.skip_head = std.sys.Fs.read("${k2_store_dir(be.cfg.db)}/HEAD") ?? []
+        if !be.skip_head.is_empty() {
+            let _ = blood.query.ResidentState.put_session(mut be.resident, move owner)
+            return lsp_refresh_attempt(mut be, recover)
+        }
+    }
     let imported: Vec<blood_core.EditOp> = if patch is .Some(edits) { edits } else {
         let kept_delta = qv2_capture_copy(capture.delta)
         let load_err: Option<str> = try {
@@ -380,9 +389,9 @@ priv fn lsp_refresh_attempt(mut be: LspBackend, recover: bool) -> blood.lsp.LspR
     }
     // Reuse the CLI's graph roots only when an open file can emit a wiring warning.
     // A lint setup failure leaves the compiler's normal Access roots intact.
-    let plan = lsp_lint_plan(mut disk, mut read, program, open_rels, !upstream_pkgs.is_empty())
+    let plan = lsp_lint_plan(mut be, mut disk, mut read, program, open_rels, !upstream_pkgs.is_empty())
     if plan is .Some(lint) && lint.wired && be.recovery.errors.is_empty() {
-        open_products = lint_k2_wired_products(lint.entries.view_of(), read.sites, lint.mounted, lint.paths)
+        open_products = lint_k2_wired_products(be.lint_entries.view_of(), read.sites, lint.mounted, lint.paths)
     }
     request.scope = .Roots(open_products)
     // Attach frozen std proofs strictly after setting the roots (`std_question`

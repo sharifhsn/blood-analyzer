@@ -1074,8 +1074,8 @@ test "lsp_backend: full-stage fallback after staged-only head still attaches std
         assert !(std.sys.Fs.exists("${k2_cache_dir(db)}/HEAD") ?? true)
         let db_before = lt_tree_snapshot(db)?
 
-        // A new top-level function in an existing file makes checkout_edit_with_disk fall back
-        // to the full-stage importer; the refresh must still attach frozen std proofs.
+        // A new top-level function in an existing file makes checkout_edit_with_disk miss. The
+        // refresh moves to a scratch store and must still attach frozen std proofs.
         let be = lsp_backend_new(LspBackendConfig { root: app.clone(), db: db.clone(), std_store: .Some(sysroot.clone()), identity: id.clone() })
         defer lsp_backend_close(mut be)
         let main_uri = blood.lsp.path_to_uri("$app/src/main.blood")?
@@ -1090,7 +1090,7 @@ test "lsp_backend: full-stage fallback after staged-only head still attaches std
             }
             let counts = LtProofGate.snapshot()
             assert counts.proof_stats >= 1u64
-            // During this full-stage DidOpen, QueryStd.proofs_at verifies the sysroot
+            // During this DidOpen, QueryStd.proofs_at verifies the sysroot
             // bundle via packaged.ready() (StdSource.open), opening std.proof once and
             // checking intern.pack/memo.pack; seed_std then re-reads std.proof via
             // source.read_proof() and itself reopens intern.pack/memo.pack, so those
@@ -1099,8 +1099,9 @@ test "lsp_backend: full-stage fallback after staged-only head still attaches std
             assert counts.intern_opens >= 1u64
             assert counts.memo_opens >= 1u64
         }
-        assert be.scratch_db is .None
-        assert be.std_lib.files is .Some(_)
+        assert be.scratch_db is .Some(_)
+        // The library is mounted, so its rows are never loaded.
+        assert be.std_lib.files is .None
         assert lt_tree_eq(lt_tree_snapshot(db)?.view_of(), db_before.view_of())
         assert lt_tree_eq(lt_tree_snapshot(sysroot)?.view_of(), sysroot_before.view_of())
 
@@ -1264,6 +1265,26 @@ pub fn via_helper<T: std.Marker>(x: T) -> u64 {
         // Verify `k2_need_text` resolved body-only slot names for `Counter.with_helper` so its full
         // reconstructed signature (not bare `fn std.Counter.with_helper`) is preserved in hover.
         assert lt_hover_has(mut be_w, uri, clean_src, lt_find_byte(clean_src, "c.with_helper()") + 2u64, "-> u64", "body-only helper")
+
+        // A new function in an existing file misses the quick path. The next refreshes leave the
+        // accepted store alone instead of importing the library with every edit.
+        let be_n = lsp_backend_new(LspBackendConfig { root: app.clone(), db: db.clone(), std_store: .Some(sysroot.clone()), identity: id.clone() })
+        let _ = lsp_backend_handle(mut be_n, .DidOpen { doc: lt_doc(uri.clone(), 1i64, clean_src.clone()) })
+        assert be_n.scratch_db is .None && be_n.skip_head.is_empty()
+        let added = clean_src.clone()
+        added.push("\npub fn more() -> u64 { true }\n")
+        let .Some((_, wrong)) = lt_diags_for(lsp_backend_handle(mut be_n, .DidChange { doc: lt_doc(uri.clone(), 2i64, added.clone()) }), uri) else { assert false; return }
+        assert wrong.len() == 1u64
+        assert be_n.scratch_db is .Some(_) && lsp_skips_store(be_n, k2_store_dir(db))
+        let fixed = added.replace("{ true }", "{ std.Counter { n: 5 }.val() }")
+        let .Some((_, right)) = lt_diags_for(lsp_backend_handle(mut be_n, .DidChange { doc: lt_doc(uri.clone(), 3i64, fixed.clone()) }), uri) else { assert false; return }
+        assert right.is_empty()
+        assert lt_hover_has(mut be_n, uri, fixed, lt_find_byte(fixed, "c.next()") + 2u64, "next", "Returns the next counter")
+        // Only a different `HEAD` makes the store worth another try.
+        be_n.skip_head = [0]
+        assert !lsp_skips_store(be_n, k2_store_dir(db))
+        lsp_backend_close(mut be_n)
+        assert lt_tree_eq(lt_tree_snapshot(db)?.view_of(), db_before.view_of())
 
         // Inspect `read.defs` directly after running `lsp_index_from_read` on a fresh lazy `K2Read`.
         let .Ok(program) = query_v2_discover_for(mut disk, app, true) else { assert false; return }
@@ -1725,7 +1746,8 @@ test "lsp_backend: unsaved new file on warm store with mounted std-store checks 
             .Some((ver, diags)) => assert ver == .Some(1i64) && diags.len() >= 1u64 && diags[0u64].code == .Some("type_mismatch")
             .None => assert false
         }
-        assert be.scratch_db is .None
+        // The quick path misses here too, so a scratch store takes over and the project store stays as it was.
+        assert be.scratch_db is .Some(_)
 
         // Fix type error without saving; diagnostics clear and std hover resolves.
         let ok_new = "namespace app;\npub fn bad() -> u64 { std.dbl(4) }\n"
@@ -3357,6 +3379,36 @@ test "lsp_backend: completion shows written types, methods, chained fields and e
         }
         let width = lsp_complete(mut be, doc, lt_find_byte(src, "if panel.size.") + 14)
         assert width.len() == 1 && width[0].documentation is .Some(docs) && docs.value == "In cells."
+    }
+}
+
+test "lsp_backend: signature help follows chained fields, calls and impl methods" {
+    if std.os.target_os() > 1u8 { return }
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+        let root = std.os.temp_dir(sse_tmp(), "blood-lsp-calls")?
+        defer { std.os.remove_all(root) ?? () }
+        lt_put("$root/package.blood", "Package { name: \"demo\" }\n")?
+        let src = "namespace demo\n\npub struct Size { pub width: u64 }\npub struct Panel { pub size: Size }\n\n/// Adds cells.\npub fn Size.grow(s: Size, by: u64) -> u64 { s.width + by }\npub fn Panel.part(p: Panel) -> Size { p.size.clone() }\n\npub trait Scaled {\n    fn scale(t: Self, factor: u64) -> u64\n}\npub impl Scaled for Panel {\n    fn scale(t: Self, factor: u64) -> u64 { t.size.width * factor }\n}\n\npub fn load(panel: Panel) -> u64 {\n    0\n}\n"
+        lt_put("$root/main.blood", src)?
+        let uri = blood.lsp.path_to_uri("$root/main.blood")?
+        let be = lsp_backend_new(LspBackendConfig { root: root.clone(), identity: k2r_identity()? })
+        defer lsp_backend_close(mut be)
+        let _ = lsp_backend_handle(mut be, .DidOpen { doc: lt_doc(uri.clone(), 1, src.clone()) })
+        // The unfinished call in place of `0`, and the parameter it asks for.
+        let cases: Vec<(str, str)> = [
+            ("panel.size.grow(", "by: u64"),
+            ("panel.part().grow(", "by: u64"),
+            ("panel.scale(", "factor: u64"),
+        ]
+        let at = lt_find_byte(src, "    0\n") + 4
+        for c in cases {
+            let text = src[0..at].clone()
+            text.push(c.0)
+            let off = text.len()
+            text.push(src[at + 1..src.len()])
+            let .Some(help) = lsp_signature_help(mut be, lt_doc(uri.clone(), 2, move text), off) else { assert false; return }
+            assert help.signatures[0].parameters.len() == 1 && help.signatures[0].parameters[0].label == c.1
+        }
     }
 }
 

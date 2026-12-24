@@ -238,6 +238,14 @@ priv fn lsp_field_type(be: LspBackend, tree: blood.Surface, ns: str, owner: str,
     field.head.clone()
 }
 
+/// The type of `panel.size` when `panel` is a local: empty when a step is not known, `.None` when
+/// the first name is not a local.
+priv fn lsp_chain_type(be: LspBackend, tree: blood.Surface, ns: str, names: Map<str, str>, path: Vec<str>) -> Option<str> needs { std.sys.Fs } {
+    let ty = names.get_cloned_str(path[0]) ?? return .None
+    for i in 1..path.len() { ty = lsp_field_type(be, tree, ns, ty, path[i]) }
+    .Some(ty)
+}
+
 /// The type that `owner.name(..)` returns, without its arguments. Empty when the declaration is not known.
 priv fn lsp_method_type(mut be: LspBackend, tree: blood.Surface, ns: str, owner: str, name: str) -> str needs { std.sys.Fs } {
     if owner == "" { return "" }
@@ -597,13 +605,13 @@ priv fn lsp_pattern_owner(mut be: LspBackend, tree: blood.Surface, ns: str, name
 }
 
 /// A receiver can itself be a call, literal, parenthesized value or
-/// conditional. Use the expression attached to the inserted cursor field.
-priv fn lsp_receiver_owner(mut be: LspBackend, tree: blood.Surface, ns: str, names: Map<str, str>, dot: u64) -> str needs { std.sys.Fs } {
+/// conditional. Use the expression that ends at the dot before `member`.
+priv fn lsp_receiver_owner(mut be: LspBackend, tree: blood.Surface, ns: str, names: Map<str, str>, dot: u64, member: str) -> str needs { std.sys.Fs } {
     for expr in tree.exprs {
         if expr.span.hi.to_u64() <= dot || expr.span.lo.to_u64() > dot { continue }
         match expr.kind {
             .Field { base, name } | .DotCall { recv: base, member: name, .. } => {
-                if (name == "bloodCursor" || name == "BloodCursor") && tree.exprs[base.index()].span.hi.to_u64() <= dot {
+                if (name == member || name == "bloodCursor" || name == "BloodCursor") && tree.exprs[base.index()].span.hi.to_u64() <= dot {
                     return lsp_value_type(mut be, tree, ns, names, base, 0)
                 }
             }
@@ -680,24 +688,14 @@ priv fn lsp_complete(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Ve
                 for name in errors { lsp_suggest_variants(mut be, mut s, ns, name) }
                 return s.items
             }
-            owner = lsp_receiver_owner(mut be, tree, ns, names, lo)
+            owner = lsp_receiver_owner(mut be, tree, ns, names, lo, "")
             if owner == "" { return [] }
             instance = true
-        } else if names.get_cloned_str(recv) is .Some(ty) {
+        } else if lsp_chain_type(be, tree, ns, names, recv.clone().split(".")) is .Some(ty) {
             if ty == "" { return [] }
             instance = true
             owner = ty
-        } else {
-            owner = recv.clone()
-            let path = recv.clone().split(".")
-            if names.get_cloned_str(path[0]) is .Some(ty) {
-                // `panel.size.` completes the type of the last field.
-                owner = ty
-                for i in 1..path.len() { owner = lsp_field_type(be, tree, ns, owner, path[i]) }
-                if owner == "" { return [] }
-                instance = true
-            }
-        }
+        } else { owner = recv.clone() }
         owner = lsp_owner_path(be, ns, owner)
         be.completion_owner = owner.clone()
         if instance { lsp_suggest_members(be, mut s, owner) } else { lsp_suggest_variants(mut be, mut s, ns, owner) }

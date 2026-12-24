@@ -156,7 +156,7 @@ priv fn lsp_source_resolve(
                 let owner = names.get_cloned_str(path[0]) ?? ""
                 if recv == "" {
                     let cursor = lsp_cursor_tree(be, doc, start, end) ?? return .None
-                    owner = provide { std.sys.MemFs } { lsp_receiver_owner(mut be, cursor, ns, names, lo) }
+                    owner = provide { std.sys.MemFs } { lsp_receiver_owner(mut be, cursor, ns, names, lo, "") }
                 }
                 for i in 1..path.len() {
                     let member = lsp_source_member(whole, text, ns, owner, path[i]) ?? return .None

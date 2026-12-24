@@ -4,14 +4,40 @@ namespace blood.drive;
 
 priv struct LspLintPlan {
     priv cfg: blood.lint.LintConfig
-    priv entries: Vec<blood_core.DefEntry>
     priv paths: Set<str>
     priv mounted: bool
     priv wired: bool
 }
 
+/// List every definition for lint in `be.lint_entries`. The mounted library cannot change between
+/// edits, so its rows stay in front and only the project's rows are replaced.
+priv fn lsp_lint_entries(mut be: LspBackend, mut read: K2Read, mounted: bool) needs { std.sys.Fs } fails { blood.query.QueryFault } {
+    if !mounted || be.lint_library == 0 || be.lint_stamp != be.std_stamp {
+        be.lint_library = 0
+        let library: Vec<blood_core.DefEntry> = []
+        let project: Vec<blood_core.DefEntry> = []
+        let rows = read.pin.entries()?
+        for row in move rows {
+            if mounted && row.id.hi == blood.query.LIBRARY_WRITER { library.push(row) } else { project.push(row) }
+        }
+        let kept = library.len()
+        library.append_move(move project)
+        be.lint_entries = move library
+        be.lint_library = kept
+        be.lint_stamp = be.std_stamp.clone()
+        return
+    }
+    // Lint reads only the id and name of a row.
+    let content = be.lint_entries[0].content
+    be.lint_entries.truncate(be.lint_library)
+    for d in read.defs {
+        if d.id.hi == blood.query.LIBRARY_WRITER { continue }
+        be.lint_entries.push(blood_core.DefEntry { id: d.id, content, name: d.name.clone() })
+    }
+}
+
 priv fn lsp_lint_plan(
-    mut disk: blood.drive_core.Disk, mut read: K2Read, program: blood.drive_core.PkgProgram,
+    mut be: LspBackend, mut disk: blood.drive_core.Disk, mut read: K2Read, program: blood.drive_core.PkgProgram,
     open_rels: Vec<str>, mounted: bool,
 ) -> Option<LspLintPlan> needs { std.os.Libc, std.sys.Fs } {
     let cfg = match lint_load_config(mut disk, read.root, [], .Compact) {
@@ -21,11 +47,11 @@ priv fn lsp_lint_plan(
     let paths = Set.new<str>()
     for rel in open_rels { let _ = paths.insert(rel.clone()) }
     let scope = lint_k2_path_scope(paths.clone(), read.decls.view_of(), program, cfg)
-    let entries = match (try read.pin.entries()) {
-        .Ok(rows) => rows
-        .Err(fault) => { lsp_log("lint catalog: ${qv2_query_fault_text(fault)}"); return .None }
+    if (try lsp_lint_entries(mut be, mut read, mounted)) is .Err(fault) {
+        lsp_log("lint catalog: ${qv2_query_fault_text(fault)}")
+        return .None
     }
-    .Some(LspLintPlan { cfg, entries, paths, mounted, wired: scope is .PathsWired })
+    .Some(LspLintPlan { cfg, paths, mounted, wired: scope is .PathsWired })
 }
 
 /// Whole-item findings select the declaration. A let expression extends over
@@ -57,7 +83,7 @@ priv fn lsp_lint_diagnostics(
     plan: LspLintPlan, upstream_paths: Set<str>,
     mut cache: Map<str, (str, blood.lsp.LineIndex)>, mut by_uri: Map<str, Vec<blood.lsp.Diagnostic>>,
 ) needs { std.sys.Fs } fails { blood.query.QueryFault } {
-    let entries = plan.entries.view_of()
+    let entries = be.lint_entries.view_of()
     let decls = read.decls.view_of()
     let entry_at = Map.with_capacity<blood_core.DefId, u64>(entries.len())
     for i in 0..entries.len() { entry_at.insert(entries[i].id, i) }
