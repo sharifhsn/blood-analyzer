@@ -52,11 +52,27 @@ exports.run=async()=>{
   }
   await replace(call,7)
   await until('cleared lint warnings',()=>!diagnostics().length)
+  // A misspelled call: apply the fix the server offers and expect the original line back.
+  await replace(call.replace('greet(','gret('),7)
+  await until('misspelled name',()=>diagnostics().some(d=>d.code==='unbound_name'))
+  const at=new vscode.Position(7,doc.lineAt(7).text.indexOf('gret(')+1)
+  const fixes=await vscode.commands.executeCommand('vscode.executeCodeActionProvider',file,new vscode.Range(at,at))
+  const fix=fixes.find(f=>f.title==='Change to greet')
+  assert.ok(fix,fixes.map(f=>f.title).join(', '))
+  assert(await vscode.workspace.applyEdit(fix.edit))
+  assert.equal(doc.lineAt(7).text,call)
+  await until('quick fix',()=>!diagnostics().length)
+  const [greet]=await vscode.commands.executeCommand('vscode.prepareCallHierarchy',file,new vscode.Position(2,8))
+  const callers=await vscode.commands.executeCommand('vscode.provideIncomingCalls',greet)
+  assert.ok(callers.some(c=>c.from.name==='main'),callers.map(c=>c.from.name).join(', '))
+  const [grown]=await vscode.commands.executeCommand('vscode.executeSelectionRangeProvider',file,[pos])
+  assert.ok(grown.parent?.range.contains(grown.range))
+  console.log('VERIFIED callers and selection')
   if(vscode.workspace.getConfiguration('bloodAnalyzer').get('functionHints')) {
     const extra=new vscode.WorkspaceEdit()
     extra.insert(file,doc.lineAt(doc.lineCount-1).range.end,'\npub struct Inbox { pub reads: u64 }\npub fn record(mut inbox: Inbox) { inbox.reads += 1 }\n')
     assert(await vscode.workspace.applyEdit(extra))
-    await until('mutation and effect hints',async()=>{
+    await until('mutation hints',async()=>{
       const hints=await vscode.commands.executeCommand('vscode.executeInlayHintProvider',file,new vscode.Range(0,0,doc.lineCount-1,0))
       return hints.some(h=>h.label.includes('may change inbox.reads')) && !hints.some(h=>h.label.includes('needs '))
     })
