@@ -54,7 +54,7 @@ These are possible accesses reported by the compiler. Missing information can al
 code --install-extension sharifhsn.blood-analyzer
 ```
 
-Enable `bloodAnalyzer.functionHints` for inline summaries. Disable other Blood language servers if you see duplicate results. The extension verifies the server archive’s SHA-256 digest and keeps the compiler in its own storage. [Offline setup and commands](vscode/README.md) · [Download the VSIX](https://github.com/sharifhsn/blood-analyzer/releases/download/v0.1.2/blood-analyzer-0.1.2.vsix)
+Enable `bloodAnalyzer.functionHints` for inline summaries. Disable other Blood language servers if you see duplicate results. The extension verifies the server archive’s SHA-256 digest and keeps the compiler in its own storage. [Offline setup and commands](vscode/README.md) · [Download the VSIX](https://github.com/sharifhsn/blood-analyzer/releases/download/v0.1.3/blood-analyzer-0.1.3.vsix)
 
 <details>
 <summary>VS Code screenshots</summary>
@@ -81,19 +81,19 @@ Hover a function to see the fields it reads and the ones it may change.
 
 ### Zed
 
-Unpack the [Zed extension source](https://github.com/sharifhsn/blood-analyzer/releases/download/v0.1.2/blood-analyzer-zed-0.1.2.zip). In **Install Dev Extension**, choose the folder containing `extension.toml`. Zed needs Rust to build the adapter. [Zed setup](zed/README.md)
+Unpack the [Zed extension source](https://github.com/sharifhsn/blood-analyzer/releases/download/v0.1.3/blood-analyzer-zed-0.1.3.zip). In **Install Dev Extension**, choose the folder containing `extension.toml`. Zed needs Rust to build the adapter. [Zed setup](zed/README.md)
 
 ### Standalone
 
 On Apple Silicon or Linux x86-64, review the [installer](scripts/install.sh) and run it in a terminal.
 
 ```sh
-curl -fsSLO https://github.com/sharifhsn/blood-analyzer/releases/download/v0.1.2/install.sh
+curl -fsSLO https://github.com/sharifhsn/blood-analyzer/releases/download/v0.1.3/install.sh
 sh install.sh
 "$HOME/.local/bin/blood-analyzer" --version
 ```
 
-Set your editor’s LSP command to `blood-analyzer` with no arguments. The installer checks the archive and adds a launcher to `~/.local/bin`. It leaves your existing `blood` command alone. Keep the launcher, compiler and `std-store` together for manual installs. The 0.1.2 release targets Blood 0.0.21. macOS builds are not notarized.
+Set your editor’s LSP command to `blood-analyzer` with no arguments. The installer checks the archive and adds a launcher to `~/.local/bin`. It leaves your existing `blood` command alone. Keep the launcher, compiler and `std-store` together for manual installs. The 0.1.3 release targets Blood 0.0.22. macOS builds are not notarized.
 
 ## Contribute
 
@@ -111,4 +111,4 @@ The command fetches the pinned upstream sources and a matching compiler if neede
 
 Independent project maintained by [Sharif](https://github.com/sharifhsn). Copyright © 2026 Sharif (sharifhsn) for Blood Analyzer additions and © 2026 Anomaly for Blood, its standard library and original editor support. Development included AI assistance.
 
-[MIT license](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md) · [Upstream base](https://github.com/anomalyco/blood/tree/37743b769c9addf5c6ed0357caede6d6e8979992) · [Full compiler source for 0.1.0](https://github.com/sharifhsn/blood/tree/460e551fb4ce97c3ffa1bd0137df09f127a8196c)
+[MIT license](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md) · [Upstream base](https://github.com/anomalyco/blood/tree/0d07ddcf89721ce27cff19f8a346029fc0f28937) · [Full compiler source for 0.1.0](https://github.com/sharifhsn/blood/tree/460e551fb4ce97c3ffa1bd0137df09f127a8196c)
