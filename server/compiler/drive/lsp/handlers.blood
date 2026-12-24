@@ -687,6 +687,8 @@ priv fn lsp_backend_handle(
                 blood.lsp.build_hover(be.defs[row].sig, be.defs[row].doc, be.ownership.get_cloned(row) ?? "", .Some(span), doc.index, doc.text, be.encoding)
             } else if lsp_field_at(mut be, doc, byte_offset) is .Some((field, span)) {
                 lsp_field_hover(be, doc, field, span)
+            } else if lsp_std_hover(mut be, doc, byte_offset) is .Some(found) {
+                .Some(found)
             } else {
                 match lsp_lookup_doc(be, doc, byte_offset) {
                     .Some((snap, hit)) => match lsp_resolve_target(be, hit, true) {

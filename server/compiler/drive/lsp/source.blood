@@ -94,8 +94,8 @@ priv fn lsp_source_find(text: str, off: u64) -> Option<LspSourceInfo> {
     if !dotted {
         for item in whole.items {
             if item.span.lo.to_u64() > start || item.span.hi.to_u64() < end { continue }
-            for (label, member) in lsp_item_members(whole, item, text) {
-                if member.name_span.lo == start && label == word {
+            for (_, member) in lsp_item_members(whole, item, text) {
+                if member.name_span.lo == start && member.name_span.hi == end {
                     return .Some(lsp_source_answer(text, start, end, member, item.name))
                 }
             }
@@ -108,7 +108,7 @@ priv fn lsp_source_find(text: str, off: u64) -> Option<LspSourceInfo> {
     if dotted {
         let recv = text[lo..start - 1].clone()
         if blood.pat_bare_name(word) {
-            let owner = if recv == "" { lsp_pattern_owner(be, tree, ns, names, start - 1) } else { recv.clone() }
+            let owner = if recv == "" { provide { std.sys.MemFs } { lsp_pattern_owner(be, tree, ns, names, start - 1) } } else { recv.clone() }
             if lsp_source_member(whole, text, ns, owner, word) is .Some(member) {
                 return .Some(lsp_source_answer(text, start, end, member, owner))
             }
@@ -117,7 +117,7 @@ priv fn lsp_source_find(text: str, off: u64) -> Option<LspSourceInfo> {
             // A dotted path can name an item instead of a value, such as `std.sys.Stdio.eprintln`.
             if recv == "" || names.contains_str(path[0]) {
                 let owner = names.get_cloned_str(path[0]) ?? ""
-                if recv == "" { owner = lsp_receiver_owner(be, tree, ns, names, lo) }
+                if recv == "" { owner = provide { std.sys.MemFs } { lsp_receiver_owner(be, tree, ns, names, lo) } }
                 for i in 1..path.len() {
                     let member = lsp_source_member(whole, text, ns, owner, path[i]) ?? return .None
                     owner = member.head
@@ -159,7 +159,7 @@ priv fn lsp_source_find(text: str, off: u64) -> Option<LspSourceInfo> {
 }
 
 priv fn lsp_source_answer(text: str, start: u64, end: u64, member: LspField, owner: str) -> LspSourceInfo {
-    let kind = if member.variant { "Variant" } else { "Field" }
+    let kind = if member.variant { "Variant" } else if member.method { "Method" } else { "Field" }
     LspSourceInfo {
         start, end, signature: member.sig.clone(), docs: lsp_docs_above(text, member.name_span.lo),
         note: "$kind · ${defs_last_segment(owner)}", def_start: member.name_span.lo, def_end: member.name_span.hi,

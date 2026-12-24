@@ -1,6 +1,6 @@
 namespace blood.drive
 
-/// A struct field or enum variant as it is written, found on request so that edits pay nothing for it.
+/// A struct field, enum variant, payload field or method as it is written, found on request so that edits pay nothing for it.
 priv struct LspField {
     priv owner: u64
     priv sig: str
@@ -9,6 +9,9 @@ priv struct LspField {
     priv doc: str
     priv name_span: blood.lsp.ByteSpan
     priv variant: bool = false
+    priv method: bool = false
+    /// The variant that holds a payload field.
+    priv within: str = ""
 }
 
 priv fn lsp_type_row(be: LspBackend, tag: str, ns: str, name: str) -> Option<u64> {
@@ -23,7 +26,7 @@ priv fn lsp_type_row(be: LspBackend, tag: str, ns: str, name: str) -> Option<u64
     exact
 }
 
-/// Fields of struct `row` or variants of enum `row`, read from its own source text.
+/// Members of the type, trait or impl at `row`, read from its own source text.
 priv fn lsp_type_members(be: LspBackend, row: u64) -> Vec<(str, LspField)> needs { std.sys.Fs } {
     let d = be.defs[row]
     let cache: Map<str, (str, blood.lsp.LineIndex)> = Map.new()
@@ -39,15 +42,30 @@ priv fn lsp_type_members(be: LspBackend, row: u64) -> Vec<(str, LspField)> needs
             let lo = member.name_span.lo - head.len() + d.span.lo
             out.push((name.clone(), LspField {
                 owner: row, sig: member.sig.clone(), head: member.head.clone(),
-                doc: d.field_docs.get_cloned_str(name) ?? "", variant: member.variant,
-                name_span: blood.lsp.ByteSpan.new(lo, lo + name.len()),
+                doc: d.field_docs.get_cloned_str(name) ?? member.doc.clone(),
+                variant: member.variant, method: member.method, within: member.within.clone(),
+                name_span: blood.lsp.ByteSpan.new(lo, lo + member.name_span.len()),
             }))
         }
     }
     out
 }
 
-/// The written fields or variants of one parsed declaration. Spans are offsets into `src`.
+priv fn lsp_written_field(tree: blood.Surface, f: blood.SurfaceField, src: str, within: str) -> Option<LspField> {
+    let ty = tree.types[f.ty.index()].span
+    let raw: [u8] = src
+    // The name is the last identifier before the field's type.
+    let lo = lsp_find_last_ident(raw, f.name, f.span.lo.to_u64(), ty.lo.to_u64()) ?? return .None
+    let written = src[ty.lo.to_u64()..ty.hi.to_u64()]
+    let vis = if f.private || within != "" { "" } else { "pub " }
+    .Some(LspField {
+        owner: 0, sig: "$vis${f.name}: $written", head: lsp_type_name(tree, f.ty), doc: "",
+        name_span: blood.lsp.ByteSpan.new(lo, lo + f.name.len()), within: within.clone(),
+    })
+}
+
+/// The written members of one parsed declaration. Spans are offsets into `src`.
+/// A payload field is listed as `Variant.field`.
 priv fn lsp_item_members(tree: blood.Surface, item: blood.SurfaceItem, src: str) -> Vec<(str, LspField)> {
     let raw: [u8] = src
     let out: Vec<(str, LspField)> = []
@@ -61,22 +79,40 @@ priv fn lsp_item_members(tree: blood.Surface, item: blood.SurfaceItem, src: str)
                 owner: 0, sig: src[lo..hi].trim(), head: "", doc: "", variant: true,
                 name_span: blood.lsp.ByteSpan.new(lo, lo + v.name.len()),
             }))
+            for f in v.fields {
+                if lsp_written_field(tree, f, src, v.name) is .Some(member) { out.push(("${v.name}.${f.name}", member)) }
+            }
         }
         .Struct { fields } => for f in fields {
-            let ty = tree.types[f.ty.index()].span
-            // The name is the last identifier before the field's type.
-            let lo = lsp_find_last_ident(raw, f.name, f.span.lo.to_u64(), ty.lo.to_u64()) ?? continue
-            let written = src[ty.lo.to_u64()..ty.hi.to_u64()]
-            let vis = if f.private { "" } else { "pub " }
-            out.push((f.name.clone(), LspField {
-                owner: 0, sig: "$vis${f.name}: $written", head: lsp_type_name(tree, f.ty), doc: "",
-                name_span: blood.lsp.ByteSpan.new(lo, lo + f.name.len()),
+            if lsp_written_field(tree, f, src, "") is .Some(member) { out.push((f.name.clone(), member)) }
+        }
+        .Trait { members, .. } | .Service { members, .. } | .Impl { members, .. } => for id in members {
+            let m = tree.members[id.index()]
+            let hi = match m.kind {
+                .Fn { body, .. } => tree.exprs[body.index()].span.lo.to_u64()
+                .Sig => m.span.hi.to_u64()
+                _ => continue
+            }
+            let head = m.head.to_u64()
+            out.push((m.name.clone(), LspField {
+                owner: 0, sig: src[head..hi].trim(), head: "", doc: lsp_docs_above(src, head), method: true,
+                name_span: blood.lsp.ByteSpan.new(m.name_span.lo.to_u64(), m.name_span.hi.to_u64()),
             }))
         }
         _ => ()
     }
     out
 }
+
+/// The trait, service or impl method that the call at `off` resolves to.
+priv fn lsp_called_method(be: LspBackend, doc: blood.lsp.OpenDoc, off: u64, word: str) -> Option<LspField> needs { std.sys.Fs } {
+    let (_, hit) = lsp_lookup_doc(be, doc, off) ?? return .None
+    let row = lsp_resolve_target(be, hit, false) ?? return .None
+    if be.defs[row].is_upstream_std || !lsp_has_methods(be.defs[row].tag) { return .None }
+    lsp_field_named(be, row, word)
+}
+
+priv fn lsp_has_methods(tag: str) -> bool { tag == "trait" || tag == "service" || tag == "impl" }
 
 priv fn lsp_field_named(be: LspBackend, row: u64, name: str) -> Option<LspField> needs { std.sys.Fs } {
     for (field, info) in lsp_type_members(be, row) {
@@ -85,7 +121,119 @@ priv fn lsp_field_named(be: LspBackend, row: u64, name: str) -> Option<LspField>
     .None
 }
 
-/// The field or variant used or declared at `off`, with the span of the name under the cursor.
+priv fn lsp_word_at(text: str, off: u64) -> Option<blood.lsp.ByteSpan> {
+    if off > text.len() { return .None }
+    let start = off
+    let end = off
+    while start > 0 && lsp_is_ident_byte(text.byte(start - 1)) { start -= 1 }
+    while end < text.len() && lsp_is_ident_byte(text.byte(end)) { end += 1 }
+    if start == end { .None } else { .Some(blood.lsp.ByteSpan.new(start, end)) }
+}
+
+/// The document's syntax with broken declarations blanked, and the namespace at `off`.
+priv fn lsp_live_tree(be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Option<(blood.Surface, str)> {
+    let source = doc.text.clone()
+    if be.syntax_recovery.get_view_str(doc.uri) is .Some(kept) && kept.text.len() == doc.text.len() { source = kept.text.clone() }
+    let tree = (try blood.parse(source)).ok() ?? return .None
+    let ns = tree.ns.clone()
+    for scope in tree.scopes { if scope.span.lo.to_u64() < off { ns = scope.ns.clone() } }
+    .Some((move tree, ns))
+}
+
+/// `word:` before a value or pattern. A shorthand field has no colon and is a local.
+priv fn lsp_is_label(text: str, end: u64, value: u64) -> bool {
+    value > end && text[end..value].trim().starts_with(":")
+}
+
+/// The written head and offset of the pattern or literal that `word` labels a field of.
+priv fn lsp_label_head(tree: blood.Surface, text: str, word: str, at: blood.lsp.ByteSpan) -> Option<(str, u64)> {
+    for pat in tree.pats {
+        let .Variant { path, fields, .. } = pat.kind else { continue }
+        if pat.span.lo.to_u64() > at.lo || pat.span.hi.to_u64() < at.hi { continue }
+        for f in fields {
+            if f.name == word && lsp_is_label(text, at.hi, tree.pats[f.pat.index()].span.lo.to_u64()) {
+                return .Some((path.clone(), pat.span.lo.to_u64()))
+            }
+        }
+    }
+    for expr in tree.exprs {
+        let .Construct { head, fields, .. } = expr.kind else { continue }
+        if expr.span.lo.to_u64() > at.lo || expr.span.hi.to_u64() < at.hi { continue }
+        for f in fields {
+            if f.name == word && lsp_is_label(text, at.hi, tree.exprs[f.value.index()].span.lo.to_u64()) {
+                let written = tree.exprs[head.index()].span
+                return .Some((text[written.lo.to_u64()..written.hi.to_u64()].clone(), written.lo.to_u64()))
+            }
+        }
+    }
+    .None
+}
+
+priv fn lsp_label_field(mut be: LspBackend, doc: blood.lsp.OpenDoc, word: str, at: blood.lsp.ByteSpan) -> Option<LspField> needs { std.sys.Fs } {
+    let (tree, ns) = lsp_live_tree(be, doc, at.lo) ?? return .None
+    let (path, lo) = lsp_label_head(tree, doc.text, word, at) ?? return .None
+    let owner = lsp_namespace_of(path)
+    if path.starts_with(".") {
+        let names = lsp_visible_bindings(mut be, doc, tree, ns, lo)
+        owner = lsp_pattern_owner(be, tree, ns, names, lo)
+    } else if lsp_type_row(be, "struct", ns, path) is .Some(row) {
+        return lsp_field_named(be, row, word)
+    }
+    let row = lsp_type_row(be, "enum", ns, owner) ?? return .None
+    lsp_field_named(be, row, "${defs_last_segment(path)}.$word")
+}
+
+priv fn lsp_builtin_type(name: str) -> bool {
+    match name {
+        "bool" | "str" | "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" | "f32" | "f64" => true
+        _ => false
+    }
+}
+
+/// A built-in type or `clone`, or a `std` type or variant that the index keeps no row for.
+priv fn lsp_std_hover(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Option<blood.lsp.Hover> needs { std.sys.Fs } {
+    let at = lsp_word_at(doc.text, off) ?? return .None
+    let word = doc.text[at.lo..at.hi].clone()
+    let (tree, ns) = lsp_live_tree(be, doc, at.lo) ?? return .None
+    for ty in tree.types {
+        let .Path { name, .. } = ty.kind else { continue }
+        let lo = ty.span.lo.to_u64()
+        if at.lo < lo || at.hi != lo + name.len() { continue }
+        if lsp_builtin_type(name) {
+            return blood.lsp.build_hover(name, "", "Built-in type", .Some(at), doc.index, doc.text, be.encoding)
+        }
+        let full = lsp_owner_path(be, ns, name)
+        lsp_std_load(mut be, full)
+        let found = be.std_docs.types.get_cloned_str(full) ?? return .None
+        return blood.lsp.build_hover(found.sig, found.docs, "", .Some(at), doc.index, doc.text, be.encoding)
+    }
+    if at.lo == 0 || doc.text.byte(at.lo - 1) != '.' { return .None }
+    // `clone` is a reserved name, so no declaration can answer for it.
+    if word == "clone" && doc.text[at.hi..doc.text.len()].starts_with("()") {
+        return blood.lsp.build_hover("", "Copies the value and everything it owns.", "Built-in method", .Some(at), doc.index, doc.text, be.encoding)
+    }
+    if !blood.pat_bare_name(word) { return .None }
+    let dot = at.lo - 1
+    let lo = dot
+    while lo > 0 && (lsp_is_ident_byte(doc.text.byte(lo - 1)) || doc.text.byte(lo - 1) == '.') { lo -= 1 }
+    let owner = doc.text[lo..dot].clone()
+    if owner == "" {
+        let names = lsp_visible_bindings(mut be, doc, tree, ns, dot)
+        owner = lsp_pattern_owner(be, tree, ns, names, dot)
+    }
+    if owner == "" { return .None }
+    let full = lsp_owner_path(be, ns, owner)
+    lsp_std_load(mut be, full)
+    let members = be.std_docs.members.get_cloned_str(full) ?? return .None
+    for (name, member) in members {
+        if name == word && member.variant {
+            return blood.lsp.build_hover(member.sig, member.doc, "Variant · `${defs_last_segment(full)}`", .Some(at), doc.index, doc.text, be.encoding)
+        }
+    }
+    .None
+}
+
+/// The field, variant or method used or declared at `off`, with the span of the name under the cursor.
 /// Returns nothing when its owner is not known to be a type in the workspace.
 priv fn lsp_field_at(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Option<(LspField, blood.lsp.ByteSpan)> needs { std.sys.Fs } {
     if off > doc.text.len() || !be.current_index { return .None }
@@ -100,14 +248,19 @@ priv fn lsp_field_at(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Op
         let rel = lsp_rel_path(be.cfg.root, doc.uri) ?? return .None
         let rows = be.defs_by_path.get_cloned_str(rel) ?? return .None
         for row in rows {
-            if (be.defs[row].tag != "struct" && be.defs[row].tag != "enum") || !be.defs[row].span.touches(off) { continue }
-            if lsp_field_named(be, row, word) is .Some(f) && f.name_span == span { return .Some((f, span)) }
+            let tag = be.defs[row].tag
+            if !(tag == "struct" || tag == "enum" || lsp_has_methods(tag)) || !be.defs[row].span.touches(off) { continue }
+            for (_, member) in lsp_type_members(be, row) {
+                if member.name_span == span { return .Some((member.clone(), span)) }
+            }
         }
-        return .None
+        return .Some((lsp_label_field(mut be, doc, word, span) ?? return .None, span))
     }
     let upper = blood.pat_bare_name(word)
-    // `a.b(..)` is a call, already answered by the resolved callee.
-    if !upper && end < doc.text.len() && doc.text.byte(end) == '(' { return .None }
+    // `a.b(..)` is a call. The resolved callee answers, unless it is one member of a trait or impl.
+    if !upper && end < doc.text.len() && doc.text.byte(end) == '(' {
+        return .Some((lsp_called_method(be, doc, off, word) ?? return .None, span))
+    }
     let tree = lsp_cursor_tree(be, doc, start, end) ?? return .None
     let ns = tree.ns.clone()
     for scope in tree.scopes { if scope.span.lo.to_u64() < start { ns = scope.ns.clone() } }
@@ -147,7 +300,13 @@ priv fn lsp_namespace_of(display: str) -> str {
 }
 
 priv fn lsp_field_hover(be: LspBackend, doc: blood.lsp.OpenDoc, field: LspField, span: blood.lsp.ByteSpan) -> Option<blood.lsp.Hover> {
-    let owner = defs_last_segment(be.defs[field.owner].display)
-    let kind = if field.variant { "Variant" } else { "Field" }
+    let d = be.defs[field.owner]
+    let owner = defs_last_segment(d.display).clone()
+    if d.tag == "impl" {
+        let at = (d.sig.find("impl ") ?? 0) + 5
+        if at < d.sig.len() { owner = d.sig[at..d.sig.len()].clone() }
+    }
+    if field.within != "" { owner.push(".${field.within}") }
+    let kind = if field.variant { "Variant" } else if field.method { "Method" } else { "Field" }
     blood.lsp.build_hover(field.sig, field.doc, "$kind · `$owner`", .Some(span), doc.index, doc.text, be.encoding)
 }

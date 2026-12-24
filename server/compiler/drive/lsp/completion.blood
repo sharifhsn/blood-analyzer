@@ -40,6 +40,9 @@ priv struct LspStdDocs {
     priv files: Set<str> = Set.new()
     priv functions: Map<str, LspMember> = Map.new()
     priv enums: Map<str, Vec<LspVariant>> = Map.new()
+    priv types: Map<str, LspMember> = Map.new()
+    /// Fields and variants of each type in `types`, with their docs.
+    priv members: Map<str, Vec<(str, LspField)>> = Map.new()
 }
 
 /// Read the original signatures and comments of catalog-only functions
@@ -52,19 +55,32 @@ priv fn lsp_std_docs(lib: QueryStd, mut cache: LspStdDocs, path: str) needs { st
         let .Some(sm) = row.source_map else { continue }
         let form = blood.ingest.slot_form_decode_view(row.form.view_of()) ?? continue
         let tag = blood.ingest.form_template_tag(form.canon) ?? continue
-        if !(tag is .Fn || tag is .Enum) { continue }
+        let kind = match tag {
+            .Fn => "fn"
+            .Enum => "enum"
+            .Struct => "struct"
+            .Trait => "trait"
+            _ => continue
+        }
         let source = std.bytes.to_str(row.snippet.view_of()) ?? continue
         let full = blood.declared_join(row.projection.ns, row.projection.label)
-        if tag is .Enum {
-            let tree = blood.parse(source) ?? continue
-            for item in tree.items {
-                if item.kind is .Enum { cache.enums.insert(full.clone(), lsp_surface_variants(tree, item, false)) }
-            }
+        let sig = extract_def_sig(source, full, kind)
+        let docs = blood.ingest.sourcemap_docs(source, sm.prefix_bytes, sm.docs_len)
+        let described = LspMember { name: defs_last_segment(full), sig, docs }
+        if tag is .Fn {
+            cache.functions.insert(full.clone(), described)
             continue
         }
-        let sig = extract_def_sig(source, full, "fn")
-        let docs = blood.ingest.sourcemap_docs(source, sm.prefix_bytes, sm.docs_len)
-        cache.functions.insert(full.clone(), LspMember { name: defs_last_segment(full), sig, docs })
+        cache.types.insert(full.clone(), described)
+        let tree = blood.parse(source) ?? continue
+        for item in tree.items {
+            if item.kind is .Enum { cache.enums.insert(full.clone(), lsp_surface_variants(tree, item, false)) }
+            let members: Vec<(str, LspField)> = []
+            for (name, member) in lsp_item_members(tree, item, source) {
+                members.push((name.clone(), LspField { doc: lsp_docs_above(source, member.name_span.lo), ..member.clone() }))
+            }
+            if !members.is_empty() { cache.members.insert(full.clone(), members) }
+        }
     }
 }
 
@@ -193,10 +209,37 @@ priv fn lsp_return_owner(read: K2Read, d: K2Def) -> str {
     }
 }
 
-priv fn lsp_value_type(be: LspBackend, tree: blood.Surface, ns: str, names: Map<str, str>, value: blood.SurfaceExprId, depth: u32) -> str {
+/// The written type of `owner.name`, without its arguments. Empty when the struct is not known.
+priv fn lsp_field_type(be: LspBackend, tree: blood.Surface, ns: str, owner: str, name: str) -> str needs { std.sys.Fs } {
+    if owner == "" { return "" }
+    let local = blood.declared_join(ns, owner)
+    // The open document can be newer than the index.
+    for item in tree.items {
+        let .Struct { fields } = item.kind else { continue }
+        let full = blood.declared_join(item.ns, item.name)
+        if full != local && full != owner { continue }
+        for f in fields { if f.name == name { return lsp_type_name(tree, f.ty) } }
+        return ""
+    }
+    let row = lsp_type_row(be, "struct", ns, owner) ?? return ""
+    let field = lsp_field_named(be, row, name) ?? return ""
+    // A written type resolves in the namespace that declares it.
+    let home = blood.declared_join(lsp_namespace_of(be.defs[row].display), field.head)
+    for d in be.defs { if d.display == home && (d.tag == "struct" || d.tag == "enum") { return home } }
+    field.head.clone()
+}
+
+priv fn lsp_value_type(be: LspBackend, tree: blood.Surface, ns: str, names: Map<str, str>, value: blood.SurfaceExprId, depth: u32) -> str needs { std.sys.Fs } {
     if depth > 64 { return "" }
     match tree.exprs[value.index()].kind {
-        .Path { name } => return names.get_cloned_str(name) ?? ""
+        .Path { name } => {
+            if names.get_cloned_str(name) is .Some(ty) { return ty }
+            let path = name.split(".")
+            let owner = names.get_cloned_str(path[0]) ?? ""
+            for i in 1..path.len() { owner = lsp_field_type(be, tree, ns, owner, path[i]) }
+            return owner
+        }
+        .Field { base, name } => return lsp_field_type(be, tree, ns, lsp_value_type(be, tree, ns, names, base, depth + 1), name)
         .Block { tail: .Some(last), .. } | .Let { body: last, .. } | .LetPat { body: last, .. } =>
             return lsp_value_type(be, tree, ns, names, last, depth + 1)
         .If { then_branch, else_branch: .Some(other), .. } => {
@@ -264,6 +307,18 @@ priv fn lsp_surface_variants(tree: blood.Surface, item: blood.SurfaceItem, local
     out
 }
 
+/// Read the library file that declares `full` into `be.std_docs`.
+priv fn lsp_std_load(mut be: LspBackend, full: str) needs { std.sys.Fs } {
+    let at = k2_last_dot(full) ?? return
+    if be.std_members.get_view_str(full[0..at]) is .Some(members) {
+        for member in members.view_of() {
+            if member.name != full[at + 1..full.len()] { continue }
+            lsp_std_docs(be.std_lib, mut be.std_docs, member.path)
+            break
+        }
+    }
+}
+
 priv fn lsp_variants(mut be: LspBackend, tree: blood.Surface, ns: str, ty: str) -> Vec<LspVariant> needs { std.sys.Fs } {
     let full = if ty.contains(".") { ty.clone() } else { blood.declared_join(ns, ty) }
     for item in tree.items {
@@ -275,14 +330,7 @@ priv fn lsp_variants(mut be: LspBackend, tree: blood.Surface, ns: str, ty: str) 
         if !d.private && d.tag == "enum" && d.display == full { return d.variants.clone() }
     }
     let owner = blood.resolve.std_prelude().get_cloned_str(ty) ?? ty.clone()
-    let at = k2_last_dot(owner) ?? return []
-    if !be.std_docs.enums.contains_str(owner) && be.std_members.get_view_str(owner[0..at]) is .Some(members) {
-        for member in members.view_of() {
-            if member.name != owner[at + 1..owner.len()] { continue }
-            lsp_std_docs(be.std_lib, mut be.std_docs, member.path)
-            break
-        }
-    }
+    lsp_std_load(mut be, owner)
     be.std_docs.enums.get_cloned_str(owner) ?? []
 }
 
@@ -459,7 +507,7 @@ priv fn lsp_completion_kind(tag: str) -> u32 {
 }
 
 /// Leading-dot patterns take their owner from the tested expression.
-priv fn lsp_pattern_owner(be: LspBackend, tree: blood.Surface, ns: str, names: Map<str, str>, dot: u64) -> str {
+priv fn lsp_pattern_owner(be: LspBackend, tree: blood.Surface, ns: str, names: Map<str, str>, dot: u64) -> str needs { std.sys.Fs } {
     for expr in tree.exprs {
         match expr.kind {
             .Is { value, pat } => if tree.pats[pat.index()].span.lo.to_u64() == dot {
@@ -478,7 +526,7 @@ priv fn lsp_pattern_owner(be: LspBackend, tree: blood.Surface, ns: str, names: M
 
 /// A receiver can itself be a call, literal, parenthesized value or
 /// conditional. Use the expression attached to the inserted cursor field.
-priv fn lsp_receiver_owner(be: LspBackend, tree: blood.Surface, ns: str, names: Map<str, str>, dot: u64) -> str {
+priv fn lsp_receiver_owner(be: LspBackend, tree: blood.Surface, ns: str, names: Map<str, str>, dot: u64) -> str needs { std.sys.Fs } {
     for expr in tree.exprs {
         if expr.span.hi.to_u64() <= dot || expr.span.lo.to_u64() > dot { continue }
         match expr.kind {

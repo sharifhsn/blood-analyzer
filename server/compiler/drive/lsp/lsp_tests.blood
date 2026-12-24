@@ -3506,7 +3506,7 @@ test "lsp_backend: variants describe themselves in patterns, paths and declarati
         let root = std.os.temp_dir(sse_tmp(), "blood-lsp-variants")?
         defer { std.os.remove_all(root) ?? () }
         lt_put("$root/package.blood", "Package { name: \"demo\" }\n")?
-        let src = "namespace demo\n\npub enum Load {\n    /// Nothing yet.\n    Empty\n    Ready { size: u64 }\n    Pair(u64, bool)\n}\n\npub enum Other { Empty, Full }\n\npub fn size(load: Load) -> u64 {\n    match load {\n        .Ready { size } => size\n        .Pair(n, _) => n\n        .Empty => 0\n    }\n}\n\npub fn make() -> Load { Load.Ready { size: 1 } }\n"
+        let src = "namespace demo\n\npub enum Load {\n    /// Nothing yet.\n    Empty\n    Ready { size: u64 }\n    Pair(u64, bool)\n}\n\npub enum Other { Empty, Full }\n\npub fn size(load: Load) -> u64 {\n    match load {\n        .Ready { size } => size\n        .Pair(n, _) => n\n        .Empty => 0\n    }\n}\n\npub fn make() -> Load { Load.Ready { size: 1 } }\n\npub struct Box { pub load: Load }\n\npub fn open(box: Box) -> u64 {\n    let made = Box { load: box.load }\n    match made.load {\n        .Ready { size: held } => held\n        _ => 0\n    }\n}\n"
         lt_put("$root/main.blood", src)?
         let uri = blood.lsp.path_to_uri("$root/main.blood")?
         let be = lsp_backend_new(LspBackendConfig { root: root.clone(), identity: k2r_identity()? })
@@ -3520,6 +3520,38 @@ test "lsp_backend: variants describe themselves in patterns, paths and declarati
         let ready = lt_find_byte(src, "Ready { size: u64 }")
         assert lt_hover_has(mut be, uri, src, ready + 1, "Ready { size: u64 }", "Variant · `Load`")
         lt_assert_loc_at(lt_def_at(mut be, uri, 1, src, lt_find_byte(src, ".Ready") + 2), uri, src, ready, 5)
+        // A payload field, where it is declared, built and matched.
+        let payload = lt_find_byte(src, "size: u64 }")
+        assert lt_hover_has(mut be, uri, src, payload + 1, "size: u64", "Field · `Load.Ready`")
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "size: 1") + 1, "size: u64", "Field · `Load.Ready`")
+        let label = lt_find_byte(src, "size: held")
+        assert lt_hover_has(mut be, uri, src, label + 1, "size: u64", "Field · `Load.Ready`")
+        lt_assert_loc_at(lt_def_at(mut be, uri, 1, src, label + 1), uri, src, payload, 4)
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "load: box.load") + 1, "pub load: Load", "Field · `Box`")
+        // The new name in a labelled pattern is still a local.
+        assert lt_hover_has(mut be, uri, src, label + 7, "held: u64", "Local")
+        assert lt_hover_has(mut be, uri, src, payload + 7, "u64", "Built-in type")
+    }
+}
+
+test "lsp_backend: trait and impl methods describe themselves" {
+    if std.os.target_os() > 1u8 { return }
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+        let root = std.os.temp_dir(sse_tmp(), "blood-lsp-methods")?
+        defer { std.os.remove_all(root) ?? () }
+        lt_put("$root/package.blood", "Package { name: \"demo\" }\n")?
+        let src = "namespace demo\n\npub struct Item { pub size: u64 }\n\npub trait Measured {\n    /// Total size.\n    fn total(t: Self) -> u64\n}\n\npub impl Measured for Item {\n    fn total(t: Self) -> u64 { t.size }\n}\n\npub fn use_it(item: Item) -> u64 { item.total() }\n"
+        lt_put("$root/main.blood", src)?
+        let uri = blood.lsp.path_to_uri("$root/main.blood")?
+        let be = lsp_backend_new(LspBackendConfig { root: root.clone(), identity: k2r_identity()? })
+        defer lsp_backend_close(mut be)
+        let _ = lsp_backend_handle(mut be, .DidOpen { doc: lt_doc(uri.clone(), 1, src.clone()) })
+        let declared = lt_find_byte(src, "total(t: Self) -> u64\n")
+        assert lt_hover_has(mut be, uri, src, declared + 1, "fn total(t: Self) -> u64", "Total size.")
+        assert lt_hover_has(mut be, uri, src, declared + 1, "fn total(t: Self) -> u64", "Method · `Measured`")
+        let written = lt_find_byte(src, "total(t: Self) -> u64 {")
+        assert lt_hover_has(mut be, uri, src, written + 1, "fn total(t: Self) -> u64", "Method · `Measured for ")
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "item.total") + 6, "fn total(t: Self) -> u64", "Method · `Measured")
     }
 }
 
