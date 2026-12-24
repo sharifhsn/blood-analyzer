@@ -443,6 +443,7 @@ priv fn lsp_ensure_std(mut be: LspBackend, mut disk: blood.drive_core.Disk) need
         .None => QueryStd {}
     }
     lib.frozen = true
+    lib.keep = true
     be.std_dir = dir_opt
     be.std_stamp = move stamp
     be.std_members = Map.new()
