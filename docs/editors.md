@@ -30,6 +30,28 @@ vim.lsp.enable("blood_analyzer")
 
 `:lua vim.lsp.buf.incoming_calls()` lists the callers of the function under the cursor. `outgoing_calls()` lists the functions it calls.
 
+### Run tests
+
+This needs [Blood](https://github.com/anomalyco/blood) itself, with `blood` on your `PATH`. Add to `init.lua`:
+
+```lua
+vim.api.nvim_create_autocmd("FileType", {
+  pattern = "blood",
+  callback = function()
+    vim.bo.makeprg = "blood test %:S"
+    vim.bo.errorformat = table.concat({
+      "refused %.%#: [check] rejected %m (%.%#) at %f:%l:%c %.%#",
+      "%.%#blood trap: %.%# at %f:%l: %m",
+      "%E%.%#blood failure: %m in %.%# (%f:%l)",
+      "%Z%m",
+      "%-G%.%#",
+    }, ",")
+  end,
+})
+```
+
+Start Neovim in the project's folder. `:make` runs the tests in the open file and jumps to the first failure. `:copen` lists them all.
+
 ## Helix
 
 Tested with 25.07.1. Add to `~/.config/helix/languages.toml`:
@@ -59,6 +81,8 @@ language-servers = ["blood-analyzer"]
 | List references | `g` `r` |
 | Rename | `Space` `r` |
 | Show quick fixes | `Space` `a` |
+
+`:sh blood test %{buffer_name}` runs the tests in the open file and shows the result. This needs [Blood](https://github.com/anomalyco/blood) itself, with `blood` on your `PATH`.
 
 ### Syntax highlighting
 
