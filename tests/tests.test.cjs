@@ -22,6 +22,8 @@ test('reads passes, failed assertions and traps', () => {
 })
 
 test('explains tests that did not run', () => {
+  const broken = outcome({name:'demo.a',refusal:'[check] rejected type_mismatch: expected `str`, found `u64` (demo.does not compile) at main.blood:10:18 (expr 0)',observation:null})
+  assert.deepEqual([broken.state,broken.message,broken.line], ['errored','Does not compile: expected `str`, found `u64`',9])
   assert.equal(outcome({name:'demo.a',refusal:'needs a device',observation:null}).message, 'needs a device')
   const report = JSON.stringify({choices:[seen('Complete')],refusals:[{name:'demo.b',why:'does not compile'}]})
   const found = outcomes(['demo.a','demo.b'],report,'')

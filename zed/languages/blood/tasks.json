@@ -1,0 +1,15 @@
+[
+  {
+    "label": "blood test $ZED_CUSTOM_title",
+    "command": "blood",
+    "args": ["test", "\"$$ZED_FILENAME\"", "-k", "\"$$ZED_CUSTOM_title\"", "--exact"],
+    "cwd": "$ZED_DIRNAME",
+    "tags": ["blood-test"]
+  },
+  {
+    "label": "blood test $ZED_FILENAME",
+    "command": "blood",
+    "args": ["test", "\"$$ZED_FILENAME\""],
+    "cwd": "$ZED_DIRNAME"
+  }
+]

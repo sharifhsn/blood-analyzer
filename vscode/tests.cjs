@@ -22,6 +22,9 @@ function findTests(text) {
 function outcome(choice) {
   if (!choice) return {state:'errored', message:'Blood did not run this test. Check the file for errors.'}
   const seen = choice.observation
+  // "[check] rejected type_mismatch: expected `str`, found `u64` (demo.greets) at main.blood:10:18"
+  const broken = (choice.refusal||'').match(/^\[\w+\] rejected \w+: ([\s\S]+?) \([^()]*\) at ([^\s:]+\.blood):(\d+)/)
+  if (broken) return {state:'errored', message:'Does not compile: '+broken[1], file:broken[2], line:Number(broken[3])-1, output:choice.refusal}
   if (choice.refusal || !seen) return {state:'errored', message:choice.refusal || 'Blood did not run this test.'}
   if (seen.stop==='Complete') return {state:'passed', output:seen.stdout}
   const detail = seen.detail.split('\nbacktrace:')[0].trim()

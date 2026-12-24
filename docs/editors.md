@@ -100,3 +100,5 @@ The extension runs `blood-analyzer` if your login shell finds it on `PATH`. If n
 | List references | `Alt+Shift+F12` | `Alt+Shift+F12` |
 | Rename | `F2` | `F2` |
 | Show quick fixes | `Ctrl+.` | `Cmd+.` |
+
+Click the arrow beside a `test` to run it. This needs [Blood](https://github.com/anomalyco/blood) itself, with `blood` on your `PATH`. A test whose title contains `$` or a backslash has no arrow.
