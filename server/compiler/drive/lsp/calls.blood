@@ -252,6 +252,22 @@ priv fn lsp_signature_help(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64)
     .None
 }
 
+/// Whether `name: ` tells a reader nothing at this call. `only` marks a call with one argument.
+/// The argument may already end in the name, as in `panel.width`. With one argument, the
+/// function may name it, as in `set_width(80)`, or the parameter may be a single letter.
+priv fn lsp_hint_is_noise(called: str, name: str, arg: str, only: bool) -> bool {
+    if lsp_ends_with_name(arg, name) { return true }
+    only && (name.len() == 1 || lsp_ends_with_name(called, name))
+}
+
+/// Whether `name` is the last whole word of `text`, after `.`, `_` or a space.
+priv fn lsp_ends_with_name(text: str, name: str) -> bool {
+    if name == "" || !text.ends_with(name) { return false }
+    if text.len() == name.len() { return true }
+    let before = text.byte(text.len() - name.len() - 1)
+    before == '.' || before == '_' || before == ' '
+}
+
 /// Only resolved calls contribute parameter hints. Actual argument spans
 /// come from the source map, so nested calls and implicit receivers line up.
 priv fn lsp_argument_hints(
@@ -277,6 +293,11 @@ priv fn lsp_argument_hints(
         }
         let call = d.spans[e]
         let limit = indexed.span.lo + call.rel_lo.to_u64() + call.len.to_u64()
+        let written = 0u64
+        for a in args {
+            // A receiver comes before the method's name.
+            if a.value.id < d.spans.len() && indexed.span.lo + d.spans[a.value.id].rel_lo.to_u64() > occ.span.hi { written += 1 }
+        }
         for i in 0..args.len() {
             if i >= params.len() { break }
             let name = params[i].name
@@ -288,7 +309,8 @@ priv fn lsp_argument_hints(
             let hi = lo + span.len.to_u64()
             if lo <= occ.span.hi || hi <= lo || hi > limit || hi > doc.text.len() { continue }
             if !doc.text.is_char_boundary(lo) || !doc.text.is_char_boundary(hi) { continue }
-            if doc.text[lo..hi] == name || !seen.insert(lo) { continue }
+            if lsp_hint_is_noise(doc.text[occ.span.lo..occ.span.hi], name, doc.text[lo..hi], written == 1) { continue }
+            if !seen.insert(lo) { continue }
             let position = doc.index.offset_to_position(doc.text, lo, be.encoding)
             hints.push(blood.lsp.InlayHint { position, label: "$name: ", kind: 2 })
         }

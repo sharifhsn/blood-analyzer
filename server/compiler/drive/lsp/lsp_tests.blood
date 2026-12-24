@@ -4046,3 +4046,20 @@ test "lsp source: hover and definition from text alone" {
     // Declared in another file: nothing certain to say.
     assert lsp_source_info("namespace main\n\npub fn run() -> u64 { helper() }\n", 38) == "{}"
 }
+
+test "parameter hints that repeat the call are left out" {
+    // One argument: a one-letter name, or a name the function already says.
+    assert lsp_hint_is_noise("get_cloned", "i", "0", true)
+    assert lsp_hint_is_noise("panel.set_width", "width", "80", true)
+    assert !lsp_hint_is_noise("open", "path", "file", true)
+    assert !lsp_hint_is_noise("bandwidth", "width", "80", true)
+    // Several arguments: one-letter names still tell them apart.
+    assert !lsp_hint_is_noise("point", "x", "1", false)
+    assert !lsp_hint_is_noise("set_width", "width", "80", false)
+    // The argument says its own name.
+    assert lsp_hint_is_noise("resize", "width", "width", false)
+    assert lsp_hint_is_noise("resize", "width", "panel.width", false)
+    assert lsp_hint_is_noise("resize", "width", "mut width", false)
+    assert !lsp_hint_is_noise("resize", "width", "bandwidth", false)
+    assert !lsp_hint_is_noise("resize", "width", "width + 1", false)
+}
