@@ -177,7 +177,7 @@ priv fn lsp_label_field(mut be: LspBackend, doc: blood.lsp.OpenDoc, word: str, a
     let owner = lsp_namespace_of(path)
     if path.starts_with(".") {
         let names = lsp_visible_bindings(mut be, doc, tree, ns, lo)
-        owner = lsp_pattern_owner(be, tree, ns, names, lo)
+        owner = lsp_pattern_owner(mut be, tree, ns, names, lo)
     } else if lsp_type_row(be, "struct", ns, path) is .Some(row) {
         return lsp_field_named(be, row, word)
     }
@@ -257,26 +257,35 @@ priv fn lsp_method_ids(tree: blood.Surface) -> Vec<blood.SurfaceMemberId> {
     out
 }
 
-/// The error type that `fail .Name` at `dot` constructs, when one written error of the function has that variant.
-priv fn lsp_fail_owner(be: LspBackend, tree: blood.Surface, ns: str, dot: u64, word: str) -> str needs { std.sys.Fs } {
+/// The workspace enums that a `fail` at `dot` can construct a variant of: the function's written errors.
+priv fn lsp_fail_enums(be: LspBackend, tree: blood.Surface, ns: str, dot: u64) -> Vec<str> {
     let failing = false
     for expr in tree.exprs {
         if expr.kind is .Fail { value } && tree.exprs[value.index()].span.lo.to_u64() == dot { failing = true }
         // A `try` body fails into its own arms, not the function.
-        if expr.kind is .Try { body, .. } && lsp_inside(tree, body, dot) { return "" }
+        if expr.kind is .Try { body, .. } && lsp_inside(tree, body, dot) { return [] }
     }
-    if !failing { return "" }
-    let found = ""
+    let out: Vec<str> = []
+    if !failing { return out }
     for item in tree.items {
         let .Fn { fails_row: .Declared { errors }, body, .. } = item.kind else { continue }
         if !lsp_inside(tree, body, dot) { continue }
         for ty in errors {
             let name = lsp_type_name(tree, ty)
-            let row = lsp_type_row(be, "enum", ns, name) ?? continue
-            if lsp_field_named(be, row, word) is .None { continue }
-            if found != "" { return "" }
-            found = name
+            if lsp_type_row(be, "enum", ns, name) is .Some(_) { out.push(name) }
         }
+    }
+    out
+}
+
+/// The error type that `fail .Name` at `dot` constructs, when exactly one written error has that variant.
+priv fn lsp_fail_owner(be: LspBackend, tree: blood.Surface, ns: str, dot: u64, word: str) -> str needs { std.sys.Fs } {
+    let found = ""
+    for name in lsp_fail_enums(be, tree, ns, dot) {
+        let row = lsp_type_row(be, "enum", ns, name) ?? continue
+        if lsp_field_named(be, row, word) is .None { continue }
+        if found != "" { return "" }
+        found = name.clone()
     }
     found
 }
@@ -311,7 +320,7 @@ priv fn lsp_std_hover(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> O
     let owner = doc.text[lo..dot].clone()
     if owner == "" {
         let names = lsp_visible_bindings(mut be, doc, tree, ns, dot)
-        owner = lsp_pattern_owner(be, tree, ns, names, dot)
+        owner = lsp_pattern_owner(mut be, tree, ns, names, dot)
     }
     if owner == "" { return .None }
     let full = lsp_owner_path(be, ns, owner)
@@ -362,7 +371,7 @@ priv fn lsp_field_at(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Op
     if upper {
         // `.Ready` takes its enum from the tested value, `Load.Ready` from the path.
         let recv = doc.text[lo..start - 1]
-        let owner = if recv == "" { lsp_pattern_owner(be, tree, ns, names, start - 1) } else { recv.clone() }
+        let owner = if recv == "" { lsp_pattern_owner(mut be, tree, ns, names, start - 1) } else { recv.clone() }
         if owner == "" { owner = lsp_fail_owner(be, tree, ns, start - 1, word) }
         let row = lsp_type_row(be, "enum", ns, owner) ?? return .None
         return .Some((lsp_field_named(be, row, word) ?? return .None, span))
@@ -373,7 +382,7 @@ priv fn lsp_field_at(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Op
     if path[0] == "" {
         // The receiver ends in a call, index or parenthesis.
         if path.len() > 1 { return .None }
-        owner = lsp_receiver_owner(be, tree, ns, names, lo)
+        owner = lsp_receiver_owner(mut be, tree, ns, names, lo)
     }
     while walked < path.len() {
         let row = lsp_type_row(be, "struct", ns, owner) ?? return .None

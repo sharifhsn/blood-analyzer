@@ -3330,6 +3330,36 @@ test "lsp_backend: recover completion scopes before first successful refresh" {
     }
 }
 
+test "lsp_backend: completion shows written types, methods, chained fields and error variants" {
+    if std.os.target_os() > 1u8 { return }
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+        let root = std.os.temp_dir(sse_tmp(), "blood-lsp-members")?
+        defer { std.os.remove_all(root) ?? () }
+        lt_put("$root/package.blood", "Package { name: \"demo\" }\n")?
+        let src = "namespace demo\n\npub struct Size {\n    /// In cells.\n    pub width: u64\n}\npub struct Panel { pub size: Size }\npub enum LoadError { Missing, TooBig { limit: u64 } }\n\npub trait Measured {\n    fn total(t: Self) -> u64\n}\npub impl Measured for Panel {\n    fn total(t: Self) -> u64 { t.size.width }\n}\n\npub fn load(panel: Panel) -> u64 fails { LoadError } {\n    if panel.size.width > 9 { fail .Missing }\n    panel.total()\n}\n"
+        lt_put("$root/main.blood", src)?
+        let uri = blood.lsp.path_to_uri("$root/main.blood")?
+        let be = lsp_backend_new(LspBackendConfig { root: root.clone(), identity: k2r_identity()? })
+        defer lsp_backend_close(mut be)
+        let _ = lsp_backend_handle(mut be, .DidOpen { doc: lt_doc(uri.clone(), 1, src.clone()) })
+        // The text up to the cursor, a wanted label and its detail.
+        let cases: Vec<(str, str, str)> = [
+            ("if panel.", "size", "pub size: Size"),
+            ("if panel.size.", "width", "pub width: u64"),
+            ("    panel.", "total", "fn total(t: Self) -> u64"),
+            ("fail .", "TooBig", "TooBig { limit: u64 }"),
+            ("{ t.", "size", "pub size: Size"),
+        ]
+        let doc = lt_doc(uri.clone(), 1, src.clone())
+        for c in cases {
+            let items = lsp_complete(mut be, doc, lt_find_byte(src, c.0) + c.0.len())
+            assert items.any(|item| item.label == c.1 && item.detail == c.2)
+        }
+        let width = lsp_complete(mut be, doc, lt_find_byte(src, "if panel.size.") + 14)
+        assert width.len() == 1 && width[0].documentation is .Some(docs) && docs.value == "In cells."
+    }
+}
+
 test "lsp_backend: conditional scopes survive unfinished heads and expire on the other edge" {
     provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
         let be = lsp_backend_new(LspBackendConfig { identity: k2r_identity()? })
@@ -3596,6 +3626,26 @@ test "lsp source: hover and definition from text alone" {
     assert lsp_source_info(src, lt_find_byte(src, "u64")) == "{}"
     assert lsp_source_info(src, src.len() + 1) == "{}"
     let _ = lsp_source_info("pub fn broken( {", 8)
+
+    // Names in `"$x"` and `"${x.y}"` are code. The text around them is not.
+    let shown = "namespace main\n\npub struct Drop { pub size: u64 }\n\npub fn Drop.grow(d: Drop, by: u64) -> Drop { Drop { size: d.size + by } }\n\npub fn show(drop: Drop, by: u64) -> str {\n    let next = drop.size + by\n    let big = next > 3\n    let size = 1\n    let tall = drop.grow(by)\n    let made = Drop { size: by }\n    \"by $$by to $${drop.size} $$next $$big $${tall.size} $${drop.grow(1).size}\"\n}\n"
+    let hole = lsp_source_find(shown, lt_find_byte(shown, "$$by") + 1) ?? { assert false; return }
+    assert hole.signature == "by: u64" && shown[hole.start..hole.end] == "by"
+    let inner = lsp_source_find(shown, lt_find_byte(shown, "{drop.size") + 7) ?? { assert false; return }
+    assert inner.signature == "pub size: u64"
+    assert lsp_source_info(shown, lt_find_byte(shown, "by $$by")) == "{}"
+    // A local takes its type from its value.
+    let next = lsp_source_find(shown, lt_find_byte(shown, "$$next") + 1) ?? { assert false; return }
+    assert next.signature == "next: u64" && next.def_start == lt_find_byte(shown, "next =")
+    let big = lsp_source_find(shown, lt_find_byte(shown, "$$big") + 1) ?? { assert false; return }
+    assert big.signature == "big: bool"
+    let label = lsp_source_find(shown, lt_find_byte(shown, "size: by")) ?? { assert false; return }
+    assert label.note == "Field · Drop"
+    // So does a local that holds what a method returned.
+    let tall = lsp_source_find(shown, lt_find_byte(shown, "tall.size") + 1) ?? { assert false; return }
+    assert tall.signature == "tall: Drop"
+    let grown = lsp_source_find(shown, lt_find_byte(shown, "tall.size") + 6) ?? { assert false; return }
+    assert grown.signature == "pub size: u64"
 
     // A broken function doesn't silence the ones around it.
     let broken = "$src\npub fn half(a: u64) -> u64 { a + (\n"

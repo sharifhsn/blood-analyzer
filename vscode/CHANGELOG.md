@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-- Hover describes struct fields, enum variants, and types in signatures.
-- Go to Definition works on fields and variants, and on a declaration's own name.
+- Hover describes struct fields, enum variants, trait and `impl` methods, error types, and standard library and built-in types.
+- Go to Definition works on fields, variants and methods, and on a declaration's own name.
+- Completion follows chains such as `panel.size.` and calls such as `inbox.first().`, and includes methods from `impl` blocks.
+- Completion after `fail .` offers the variants of the function's error types.
+- Completion shows the written type and docs of fields and variants.
 
 ## 0.1.2
 

@@ -76,18 +76,43 @@ priv fn lsp_source_find(text: str, off: u64) -> Option<LspSourceInfo> {
         uri: "file:///main.blood", language_id: "blood", version: 1,
         text: text.clone(), index: blood.lsp.LineIndex.build(text.clone()),
     }
-    // People hover in the middle of an edit. Recovery blanks what is broken and keeps offsets.
-    let source = text.clone()
-    if (try blood.parse(text)) is .Err(_) {
-        let recovered = blood.recover_source(text, [])
-        source = recovered.text.clone()
-        be.syntax_recovery.insert(doc.uri.clone(), move recovered)
+    if (try blood.parse(text)) is .Ok(whole) {
+        // Most hovers land on text that parses, so one parse answers them.
+        if !lsp_source_name(whole, text, start, end) { return .None }
+        return lsp_source_resolve(mut be, doc, whole, whole, start, end)
     }
+    // People hover in the middle of an edit. Recovery blanks what is broken and keeps offsets.
+    let recovered = blood.recover_source(text, [])
+    let source = recovered.text.clone()
+    be.syntax_recovery.insert(doc.uri.clone(), move recovered)
     // Keywords, strings and comments have no cursor tree, or no name in it.
     let tree = lsp_cursor_tree(be, doc, start, end) ?? return .None
-    let word = text[start..end].clone()
     // Declarations keep their own names here; the cursor tree renames the one under the cursor.
     let whole = (try blood.parse(source)).ok() ?? return .None
+    lsp_source_resolve(mut be, doc, whole, tree, start, end)
+}
+
+/// Whether `start..end` is a name in code, including code inside `"${..}"`, and not in a comment or plain text.
+priv fn lsp_source_name(tree: blood.Surface, text: str, start: u64, end: u64) -> bool {
+    if (try blood.parse_lex(text[0..end].clone())) is .Ok(tokens) && tokens.len() > 1 && tokens[tokens.len() - 2].span.lo.to_u64() == start { return true }
+    for expr in tree.exprs {
+        if expr.span.lo.to_u64() > start || expr.span.hi.to_u64() < end { continue }
+        let .Format { parts, .. } = expr.kind else { continue }
+        for part in parts {
+            let .Hole { expr: hole } = part else { continue }
+            let span = tree.exprs[hole.index()].span
+            if span.lo.to_u64() <= start && end <= span.hi.to_u64() { return true }
+        }
+    }
+    false
+}
+
+/// `whole` keeps every declaration's own name. `tree` also has the declaration being edited, when `whole` lost it.
+priv fn lsp_source_resolve(
+    mut be: LspBackend, doc: blood.lsp.OpenDoc, whole: blood.Surface, tree: blood.Surface, start: u64, end: u64,
+) -> Option<LspSourceInfo> {
+    let text = doc.text.clone()
+    let word = text[start..end].clone()
     let ns = whole.ns.clone()
     for scope in whole.scopes { if scope.span.lo.to_u64() < start { ns = scope.ns.clone() } }
     let dotted = start > 0 && text.byte(start - 1) == '.'
@@ -102,13 +127,25 @@ priv fn lsp_source_find(text: str, off: u64) -> Option<LspSourceInfo> {
         }
     }
     let scope = provide { std.sys.MemFs } { lsp_scope_at(mut be, doc, tree, ns, start) }
+    if !dotted && lsp_label_head(whole, text, word, blood.lsp.ByteSpan.new(start, end)) is .Some((path, at)) {
+        // `size:` in a literal or pattern names the field, even beside a local called `size`.
+        if blood.pat_bare_name(defs_last_segment(path)) && path.contains(".") {
+            let parent = lsp_namespace_of(path)
+            if parent == "" { parent = provide { std.sys.MemFs } { lsp_pattern_owner(mut be, tree, ns, scope.names, at) } }
+            if lsp_source_member(whole, text, ns, parent, "${defs_last_segment(path)}.$word") is .Some(member) {
+                return .Some(lsp_source_answer(text, start, end, member, "$parent.${defs_last_segment(path)}"))
+            }
+        }
+        let member = lsp_source_member(whole, text, ns, path, word) ?? return .None
+        return .Some(lsp_source_answer(text, start, end, member, path))
+    }
     let names = scope.names
     let lo = start
     while lo > 0 && (lsp_is_ident_byte(text.byte(lo - 1)) || text.byte(lo - 1) == '.') { lo -= 1 }
     if dotted {
         let recv = text[lo..start - 1].clone()
         if blood.pat_bare_name(word) {
-            let owner = if recv == "" { provide { std.sys.MemFs } { lsp_pattern_owner(be, tree, ns, names, start - 1) } } else { recv.clone() }
+            let owner = if recv == "" { provide { std.sys.MemFs } { lsp_pattern_owner(mut be, tree, ns, names, start - 1) } } else { recv.clone() }
             if lsp_source_member(whole, text, ns, owner, word) is .Some(member) {
                 return .Some(lsp_source_answer(text, start, end, member, owner))
             }
@@ -117,7 +154,10 @@ priv fn lsp_source_find(text: str, off: u64) -> Option<LspSourceInfo> {
             // A dotted path can name an item instead of a value, such as `std.sys.Stdio.eprintln`.
             if recv == "" || names.contains_str(path[0]) {
                 let owner = names.get_cloned_str(path[0]) ?? ""
-                if recv == "" { owner = provide { std.sys.MemFs } { lsp_receiver_owner(be, tree, ns, names, lo) } }
+                if recv == "" {
+                    let cursor = lsp_cursor_tree(be, doc, start, end) ?? return .None
+                    owner = provide { std.sys.MemFs } { lsp_receiver_owner(mut be, cursor, ns, names, lo) }
+                }
                 for i in 1..path.len() {
                     let member = lsp_source_member(whole, text, ns, owner, path[i]) ?? return .None
                     owner = member.head
