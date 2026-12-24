@@ -21,10 +21,16 @@ async function server() {
   }
   return pending
 }
-function projectFor(doc) {
-  const folder = vscode.workspace.getWorkspaceFolder(doc.uri)
+function environment(command) {
+  const store = path.join(path.dirname(command), 'std-store')
+  const env = {...process.env}
+  if (fs.existsSync(path.join(store,'sysroot.k2'))) env.BLOOD_STD_STORE = store
+  return env
+}
+function projectFor(uri) {
+  const folder = vscode.workspace.getWorkspaceFolder(uri)
   if (!folder) return null
-  let dir = path.dirname(doc.uri.fsPath), pkg
+  let dir = path.dirname(uri.fsPath), pkg
   for (;;) {
     if (fs.existsSync(path.join(dir,'workspace.blood'))) return dir
     if (!pkg && fs.existsSync(path.join(dir,'package.blood'))) pkg = dir
@@ -36,7 +42,7 @@ function projectFor(doc) {
 
 async function start(doc) {
   if (doc.languageId !== 'blood' || doc.uri.scheme !== 'file') return
-  const cwd = projectFor(doc)
+  const cwd = projectFor(doc.uri)
   if (!cwd || clients.has(cwd)) return
   const state = {}
   clients.set(cwd, state)
@@ -44,12 +50,9 @@ async function start(doc) {
     const command = await server()
     if (clients.get(cwd) !== state) return
     const folder = {uri:vscode.Uri.file(cwd), name:path.basename(cwd), index:0}
-    const store = path.join(path.dirname(command), 'std-store')
-    const env = {...process.env}
-    if (fs.existsSync(path.join(store,'sysroot.k2'))) env.BLOOD_STD_STORE = store
     state.command = command
     state.client = new LanguageClient('bloodAnalyzer', 'Blood Analyzer ('+folder.name+')',
-      {command, args:['lsp'], options:{cwd, env}},
+      {command, args:['lsp'], options:{cwd, env:environment(command)}},
       {
         workspaceFolder:folder,
         documentSelector:[{scheme:'file', language:'blood', pattern:{baseUri:folder.uri.toString(),pattern:'**/*.blood'}}],
@@ -89,7 +92,8 @@ exports.activate = async ctx => {
   const open = () => Promise.all(vscode.workspace.textDocuments.map(start))
   const restart = async () => { await stop(); await open() }
   const register = (id, fn) => vscode.commands.registerCommand('bloodAnalyzer.'+id,fn)
-  ctx.subscriptions.push(vscode.workspace.onDidOpenTextDocument(start),
+  ctx.subscriptions.push(require('./tests.cjs').register({projectFor,server,environment}),
+    vscode.workspace.onDidOpenTextDocument(start),
     vscode.workspace.onDidChangeConfiguration(e => {
       if (e.affectsConfiguration('bloodAnalyzer')) return restart()
     }),
