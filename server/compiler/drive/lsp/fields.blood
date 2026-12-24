@@ -93,7 +93,9 @@ priv fn lsp_item_members(tree: blood.Surface, item: blood.SurfaceItem, src: str)
                 .Sig => m.span.hi.to_u64()
                 _ => continue
             }
-            let head = m.head.to_u64()
+            // Only a file's own items record where their keyword starts.
+            let name_lo = m.name_span.lo.to_u64()
+            let head = lsp_find_last_ident(raw, "fn", m.span.lo.to_u64(), name_lo) ?? name_lo
             out.push((m.name.clone(), LspField {
                 owner: 0, sig: src[head..hi].trim(), head: "", doc: lsp_docs_above(src, head), method: true,
                 name_span: blood.lsp.ByteSpan.new(m.name_span.lo.to_u64(), m.name_span.hi.to_u64()),
@@ -190,6 +192,95 @@ priv fn lsp_builtin_type(name: str) -> bool {
     }
 }
 
+priv fn lsp_named_type(be: LspBackend, ns: str, name: str) -> Option<u64> {
+    for tag in ["struct", "enum", "trait", "service"] {
+        if lsp_type_row(be, tag, ns, name) is .Some(row) { return .Some(row) }
+    }
+    .None
+}
+
+priv fn lsp_type_hover(be: LspBackend, doc: blood.lsp.OpenDoc, row: u64, at: blood.lsp.ByteSpan) -> Option<blood.lsp.Hover> {
+    blood.lsp.build_hover(be.defs[row].sig, be.defs[row].doc, be.ownership.get_cloned(row) ?? "", .Some(at), doc.index, doc.text, be.encoding)
+}
+
+/// A type that qualifies a pattern, or a parameter or local that the checked index does not cover.
+/// Trait and impl methods have no local types in the index, so their names are read from the source.
+priv fn lsp_written_hover(
+    mut be: LspBackend, doc: blood.lsp.OpenDoc, tree: blood.Surface, ns: str, at: blood.lsp.ByteSpan, word: str,
+) -> Option<blood.lsp.Hover> needs { std.sys.Fs } {
+    for pat in tree.pats {
+        let .Variant { path, .. } = pat.kind else { continue }
+        if pat.span.lo.to_u64() == at.lo && path.starts_with("$word.") {
+            return lsp_type_hover(be, doc, lsp_named_type(be, ns, word) ?? return .None, at)
+        }
+    }
+    for id in lsp_method_ids(tree) {
+        let params: [blood.SurfaceParam] = match tree.members[id.index()].kind {
+            .Fn { params, .. } | .Sig { params, .. } => params
+            _ => continue
+        }
+        for p in params {
+            if p.name != word || at.lo < p.span.lo.to_u64() || at.hi > tree.types[p.ty.index()].span.lo.to_u64() { continue }
+            let written = tree.types[p.ty.index()].span
+            let sig = doc.text[at.lo..written.hi.to_u64()]
+            return blood.lsp.build_hover(sig, "", "Parameter", .Some(at), doc.index, doc.text, be.encoding)
+        }
+    }
+    // Text in strings and comments is not a name.
+    let used = false
+    for expr in tree.exprs {
+        if expr.span.lo.to_u64() == at.lo && expr.kind is .Path { name } && (name == word || name.starts_with("$word.")) { used = true; break }
+    }
+    if !used { return .None }
+    let scope = lsp_scope_at(mut be, doc, tree, ns, at.lo)
+    let span = scope.spans.get_cloned_str(word) ?? return .None
+    let sig = word.clone()
+    if scope.written.get_cloned_str(word) is .Some(ty) {
+        let written = tree.types[ty.index()].span
+        sig.push(": ")
+        sig.push(doc.text[written.lo.to_u64()..written.hi.to_u64()])
+    } else if scope.names.get_cloned_str(word) is .Some(ty) && ty != "" {
+        sig.push(": $ty")
+    }
+    let line = doc.index.offset_to_position(doc.text, span.lo.to_u64(), be.encoding).line.to_u64() + 1
+    blood.lsp.build_hover(sig, "", "Line $line", .Some(at), doc.index, doc.text, be.encoding)
+}
+
+priv fn lsp_method_ids(tree: blood.Surface) -> Vec<blood.SurfaceMemberId> {
+    let out: Vec<blood.SurfaceMemberId> = []
+    for item in tree.items {
+        match item.kind {
+            .Trait { members, .. } | .Service { members, .. } | .Impl { members, .. } | .Layer { members, .. } => for id in members { out.push(id) }
+            _ => ()
+        }
+    }
+    out
+}
+
+/// The error type that `fail .Name` at `dot` constructs, when one written error of the function has that variant.
+priv fn lsp_fail_owner(be: LspBackend, tree: blood.Surface, ns: str, dot: u64, word: str) -> str needs { std.sys.Fs } {
+    let failing = false
+    for expr in tree.exprs {
+        if expr.kind is .Fail { value } && tree.exprs[value.index()].span.lo.to_u64() == dot { failing = true }
+        // A `try` body fails into its own arms, not the function.
+        if expr.kind is .Try { body, .. } && lsp_inside(tree, body, dot) { return "" }
+    }
+    if !failing { return "" }
+    let found = ""
+    for item in tree.items {
+        let .Fn { fails_row: .Declared { errors }, body, .. } = item.kind else { continue }
+        if !lsp_inside(tree, body, dot) { continue }
+        for ty in errors {
+            let name = lsp_type_name(tree, ty)
+            let row = lsp_type_row(be, "enum", ns, name) ?? continue
+            if lsp_field_named(be, row, word) is .None { continue }
+            if found != "" { return "" }
+            found = name
+        }
+    }
+    found
+}
+
 /// A built-in type or `clone`, or a `std` type or variant that the index keeps no row for.
 priv fn lsp_std_hover(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Option<blood.lsp.Hover> needs { std.sys.Fs } {
     let at = lsp_word_at(doc.text, off) ?? return .None
@@ -203,11 +294,12 @@ priv fn lsp_std_hover(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> O
             return blood.lsp.build_hover(name, "", "Built-in type", .Some(at), doc.index, doc.text, be.encoding)
         }
         let full = lsp_owner_path(be, ns, name)
+        if lsp_named_type(be, ns, name) is .Some(row) { return lsp_type_hover(be, doc, row, at) }
         lsp_std_load(mut be, full)
         let found = be.std_docs.types.get_cloned_str(full) ?? return .None
         return blood.lsp.build_hover(found.sig, found.docs, "", .Some(at), doc.index, doc.text, be.encoding)
     }
-    if at.lo == 0 || doc.text.byte(at.lo - 1) != '.' { return .None }
+    if at.lo == 0 || doc.text.byte(at.lo - 1) != '.' { return lsp_written_hover(mut be, doc, tree, ns, at, word) }
     // `clone` is a reserved name, so no declaration can answer for it.
     if word == "clone" && doc.text[at.hi..doc.text.len()].starts_with("()") {
         return blood.lsp.build_hover("", "Copies the value and everything it owns.", "Built-in method", .Some(at), doc.index, doc.text, be.encoding)
@@ -271,6 +363,7 @@ priv fn lsp_field_at(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Op
         // `.Ready` takes its enum from the tested value, `Load.Ready` from the path.
         let recv = doc.text[lo..start - 1]
         let owner = if recv == "" { lsp_pattern_owner(be, tree, ns, names, start - 1) } else { recv.clone() }
+        if owner == "" { owner = lsp_fail_owner(be, tree, ns, start - 1, word) }
         let row = lsp_type_row(be, "enum", ns, owner) ?? return .None
         return .Some((lsp_field_named(be, row, word) ?? return .None, span))
     }

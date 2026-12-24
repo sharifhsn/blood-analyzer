@@ -435,6 +435,19 @@ priv fn lsp_scope_at(mut be: LspBackend, doc: blood.lsp.OpenDoc, tree: blood.Sur
         if item.kind is .Fn { params, body, .. } && lsp_inside(tree, body, offset) {
             for p in params { b.bind(tree, p.name, p.span, .Some(p.ty), "") }
         }
+        let own: Option<blood.SurfaceTyId> = if item.kind is .Impl { for_ty, .. } { .Some(for_ty) } else { .None }
+        match item.kind {
+            .Trait { members, .. } | .Service { members, .. } | .Impl { members, .. } | .Layer { members, .. } => for id in members {
+                let .Fn { params, body, .. } = tree.members[id.index()].kind else { continue }
+                if !lsp_inside(tree, body, offset) { continue }
+                for p in params {
+                    // `Self` in an impl is the type it is written for.
+                    let ty = if lsp_type_name(tree, p.ty) == "Self" { own ?? p.ty } else { p.ty }
+                    b.bind(tree, p.name, p.span, .Some(ty), "")
+                }
+            }
+            _ => ()
+        }
     }
     // Surface expressions are emitted inside out. Visit enclosing scopes first.
     let n = tree.exprs.len()

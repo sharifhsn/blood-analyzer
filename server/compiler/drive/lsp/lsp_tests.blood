@@ -3547,11 +3547,33 @@ test "lsp_backend: trait and impl methods describe themselves" {
         defer lsp_backend_close(mut be)
         let _ = lsp_backend_handle(mut be, .DidOpen { doc: lt_doc(uri.clone(), 1, src.clone()) })
         let declared = lt_find_byte(src, "total(t: Self) -> u64\n")
-        assert lt_hover_has(mut be, uri, src, declared + 1, "fn total(t: Self) -> u64", "Total size.")
-        assert lt_hover_has(mut be, uri, src, declared + 1, "fn total(t: Self) -> u64", "Method · `Measured`")
+        assert lt_hover_has(mut be, uri, src, declared + 1, "```blood\nfn total(t: Self) -> u64", "Total size.")
+        assert lt_hover_has(mut be, uri, src, declared + 1, "```blood\nfn total(t: Self) -> u64", "Method · `Measured`")
         let written = lt_find_byte(src, "total(t: Self) -> u64 {")
-        assert lt_hover_has(mut be, uri, src, written + 1, "fn total(t: Self) -> u64", "Method · `Measured for ")
-        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "item.total") + 6, "fn total(t: Self) -> u64", "Method · `Measured")
+        assert lt_hover_has(mut be, uri, src, written + 1, "```blood\nfn total(t: Self) -> u64", "Method · `Measured for ")
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "item.total") + 6, "```blood\nfn total(t: Self) -> u64", "Method · `Measured")
+        let used = lt_find_byte(src, "t.size")
+        assert lt_hover_has(mut be, uri, src, used, "t: Item", "Line ")
+        assert lt_hover_has(mut be, uri, src, used + 2, "size: u64", "Field · `Item`")
+        assert lt_hover_has(mut be, uri, src, declared + 6, "t: Self", "Parameter")
+    }
+}
+
+test "lsp_backend: error types describe themselves in fails, fail and catch" {
+    if std.os.target_os() > 1u8 { return }
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+        let root = std.os.temp_dir(sse_tmp(), "blood-lsp-errors")?
+        defer { std.os.remove_all(root) ?? () }
+        lt_put("$root/package.blood", "Package { name: \"demo\" }\n")?
+        let src = "namespace demo\n\n/// Why a load failed.\npub enum LoadError { Missing, TooBig { limit: u64 } }\n\npub fn fetch(limit: u64) -> u64 fails { LoadError } {\n    if limit < 3 { fail .TooBig { limit } }\n    limit\n}\n\npub fn use_it() -> u64 {\n    try { fetch(9)? } catch {\n        LoadError.Missing => 0\n        LoadError.TooBig { limit } => limit\n    }\n}\n"
+        lt_put("$root/main.blood", src)?
+        let uri = blood.lsp.path_to_uri("$root/main.blood")?
+        let be = lsp_backend_new(LspBackendConfig { root: root.clone(), identity: k2r_identity()? })
+        defer lsp_backend_close(mut be)
+        let _ = lsp_backend_handle(mut be, .DidOpen { doc: lt_doc(uri.clone(), 1, src.clone()) })
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "LoadError } {") + 1, "pub enum LoadError", "Why a load failed.")
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, "LoadError.Missing") + 1, "pub enum LoadError", "Why a load failed.")
+        assert lt_hover_has(mut be, uri, src, lt_find_byte(src, ".TooBig") + 1, "TooBig { limit: u64 }", "Variant · `LoadError`")
     }
 }
 
