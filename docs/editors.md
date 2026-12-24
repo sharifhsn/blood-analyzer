@@ -28,7 +28,7 @@ vim.lsp.enable("blood_analyzer")
 | Show quick fixes | `gra` |
 | Expand or shrink the selection | `an` or `in` in visual mode |
 
-To apply every fix that has only one right answer, run `:lua vim.lsp.buf.code_action({ context = { only = { "source.fixAll" } }, apply = true })`.
+`:lua vim.lsp.buf.format()` corrects the indentation of the file. To apply every fix that has only one right answer, run `:lua vim.lsp.buf.code_action({ context = { only = { "source.fixAll" } }, apply = true })`.
 
 `:lua vim.lsp.buf.incoming_calls()` lists the callers of the function under the cursor. `outgoing_calls()` lists the functions it calls.
 
@@ -83,6 +83,8 @@ language-servers = ["blood-analyzer"]
 | List references | `g` `r` |
 | Rename | `Space` `r` |
 | Show quick fixes | `Space` `a` |
+
+`:format` corrects the indentation of the file.
 
 `:sh blood test %{buffer_name}` runs the tests in the open file and shows the result. This needs [Blood](https://github.com/anomalyco/blood) itself, with `blood` on your `PATH`.
 

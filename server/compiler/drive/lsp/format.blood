@@ -89,7 +89,7 @@ priv fn format_unfinished(text: str, token: blood.LexToken) -> bool {
     let word = text[lo..token.span.hi.to_u64()]
     // `Vec<u8>` ends in a bracket, `a >` in an operator.
     if word == ">" || word == "<" { return lo > 0 && text.byte(lo - 1) == ' ' }
-    for op in ["&&", "||", "==", "!=", "<=", ">=", "??", "->", "=>", "=", "+", "-", "*", "/", "%", "^", "&", "|", "in", "return"] {
+    for op in ["&&", "||", "==", "!=", "<=", ">=", "??", "->", "=>", "=", "+", "-", "*", "/", "%", "^", "&", "|", "in"] {
         if word == op { return true }
     }
     false
@@ -141,6 +141,7 @@ priv fn lsp_format_edits(text: str) -> Vec<(blood.lsp.ByteSpan, str)> {
                 if !lsp_closes(word) { break }
                 if !format_pairs(mut brackets, word) { return [] }
                 closes = .Some(levels[levels.len() - 1].close)
+                unfinished = false
                 let _ = levels.pop() ?? return []
                 t += 1
             }

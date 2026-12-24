@@ -3557,6 +3557,7 @@ test "formatting keeps layouts that are the writer's choice" {
         "fn f() -> u64\n    requires true {\n    let v: Vec<u64> = [1, 2,\n                       3]\n    v.len()\n        .min(4)\n}\n",
         "fn f(k: K) -> bool {\n    match k {\n        .A\n        | .B => true\n        // the rest\n        _ =>\n            false\n    }\n}\n",
         "struct S {\n    a: Vec<Vec<u8>>\n    b: u8\n}\n",
+        "fn f(a: u64) {\n    if a == 1 {\n        return\n    }\n    g(a +\n        1\n    )\n    h()\n}\n",
     ]
     for text in kept { assert lt_format(text) == text }
 }
