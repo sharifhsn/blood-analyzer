@@ -351,7 +351,7 @@ pub fn exercise(p: Point) -> u64 {
         binding(code,code.index('p.size'),code.index('p: Point'),'p','p: Point','Parameter')
         point=code.index('Point')
         kinds=query('typeDefinition',code,code.index('p.size'))
-        assert [k['range'] for k in kinds]==[region(code,point,point+5)],kinds
+        assert [(k['uri'],k['range']) for k in kinds]==[(other.as_uri(),region(peer,peer.index('Point'),peer.index('Point')+5))],kinds
         assert query('implementation',code,point)==[]
         called=query('prepareCallHierarchy',code,code.index('sum(10'))
         assert [c['name'] for c in called]==['sum'],called
