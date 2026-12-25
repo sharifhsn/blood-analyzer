@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+Updated the native server and standard library to Blood 0.0.23.
+
 ## 0.3.0
 
 - Run tests from the button beside each `test`, or from the Testing view. A failure shows on the line where it happened.

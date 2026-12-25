@@ -116,7 +116,7 @@ Then build it and download the highlighting rules:
 hx --grammar fetch
 hx --grammar build
 mkdir -p ~/.config/helix/runtime/queries/blood
-curl -fsSL -o ~/.config/helix/runtime/queries/blood/highlights.scm https://raw.githubusercontent.com/sharifhsn/blood-analyzer/v0.3.0/zed/languages/blood/highlights.scm
+curl -fsSL -o ~/.config/helix/runtime/queries/blood/highlights.scm https://raw.githubusercontent.com/sharifhsn/blood-analyzer/v0.3.1/zed/languages/blood/highlights.scm
 ```
 
 ## Zed
