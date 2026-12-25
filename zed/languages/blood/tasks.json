@@ -11,5 +11,11 @@
     "command": "blood",
     "args": ["test", "\"$$ZED_FILENAME\""],
     "cwd": "$ZED_DIRNAME"
+  },
+  {
+    "label": "run the tests that reach $ZED_SYMBOL",
+    "command": "blood",
+    "args": ["test", "\"$$ZED_SYMBOL\""],
+    "cwd": "$ZED_DIRNAME"
   }
 ]

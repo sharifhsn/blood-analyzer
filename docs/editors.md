@@ -54,6 +54,8 @@ vim.api.nvim_create_autocmd("FileType", {
 
 Start Neovim in the project's folder. `:make` runs the tests in the open file and jumps to the first failure. `:copen` lists them all.
 
+`:!blood test <cword>` runs only the tests that reach the function under the cursor.
+
 ## Helix
 
 Tested with 25.07.1. Add to `~/.config/helix/languages.toml`:
@@ -87,6 +89,8 @@ language-servers = ["blood-analyzer"]
 `:format` corrects the indentation of the file.
 
 `:sh blood test %{buffer_name}` runs the tests in the open file and shows the result. This needs [Blood](https://github.com/anomalyco/blood) itself, with `blood` on your `PATH`.
+
+Select a function's name with `m` `i` `w`, and `:sh blood test %{selection}` runs only the tests that reach it.
 
 ### Syntax highlighting
 
@@ -140,4 +144,4 @@ To apply every fix that has only one right answer when you save, add to `setting
 }
 ```
 
-Click the arrow beside a `test` to run it. This needs [Blood](https://github.com/anomalyco/blood) itself, with `blood` on your `PATH`. A test whose title contains `$` or a backslash has no arrow.
+Click the arrow beside a `test` to run it. To run only the tests that reach the function you are in, run `task: spawn` from the command palette (`Alt+Shift+T` on Linux) and choose **run the tests that reach** with your function's name. Zed lists your last run first. This needs [Blood](https://github.com/anomalyco/blood) itself, with `blood` on your `PATH`. A test whose title contains `$` or a backslash has no arrow.
