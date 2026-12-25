@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Hover describes struct fields, enum variants, trait and `impl` methods, error types, and standard library and built-in types.
 - Go to Definition works on fields, variants and methods, and on a declaration's own name.

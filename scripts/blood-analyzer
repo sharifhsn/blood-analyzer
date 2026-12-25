@@ -9,7 +9,7 @@ done
 here=$(CDPATH='' cd -- "$(dirname "$p")" && pwd)
 export BLOOD_STD_STORE="$here/std-store"
 case "${1-}" in
-  --version|-V) echo "Blood Analyzer 0.1.3"; exec "$here/blood" --version ;;
+  --version|-V) echo "Blood Analyzer 0.2.0"; exec "$here/blood" --version ;;
   lsp) shift ;;
 esac
 exec "$here/blood" lsp "$@"
