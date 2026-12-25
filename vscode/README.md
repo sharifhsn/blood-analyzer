@@ -1,6 +1,6 @@
 # Blood Analyzer for VS Code
 
-Open a folder with a `package.blood` or `workspace.blood`, then open a Blood file. On Apple Silicon and x86-64 Linux, the extension downloads a matching native compiler and standard library from the [GitHub release](https://github.com/sharifhsn/blood-analyzer/releases/tag/v0.1.3). It checks the archive's SHA-256 digest before unpacking it in VS Code's extension storage. Your terminal installation stays in place.
+Open a folder with a `package.blood` or `workspace.blood`, then open a Blood file. On Apple Silicon and x86-64 Linux, the extension downloads a matching native compiler and standard library from the [GitHub release](https://github.com/sharifhsn/blood-analyzer/releases/tag/v0.2.0). It checks the archive's SHA-256 digest before unpacking it in VS Code's extension storage. Your terminal installation stays in place.
 
 Try **Find All References** on a function, type a dot after a value, or hover a function name. For example, hover `record` here and look for `inbox.reads` under **May change**.
 
