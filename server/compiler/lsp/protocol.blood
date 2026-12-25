@@ -288,6 +288,7 @@ pub struct ServerCapabilities {
     pub rename_provider: RenameOptions,
     pub code_action_provider: ActionOptions,
     document_formatting_provider: bool,
+    document_range_formatting_provider: bool,
     document_symbol_provider: bool,
     workspace_symbol_provider: bool,
     folding_range_provider: bool,

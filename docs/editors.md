@@ -86,7 +86,9 @@ language-servers = ["blood-analyzer"]
 | Rename | `Space` `r` |
 | Show quick fixes | `Space` `a` |
 
-`:format` corrects the indentation of the file.
+`:format` corrects the indentation of the file, and `=` that of the selected lines.
+
+When the same mistake appears more than once, the quick fixes include one ending in **everywhere in this file**.
 
 `:sh blood test %{buffer_name}` runs the tests in the open file and shows the result. This needs [Blood](https://github.com/anomalyco/blood) itself, with `blood` on your `PATH`.
 

@@ -202,6 +202,12 @@ priv fn format_pairs(mut open: Vec<str>, close: str) -> bool {
     (last == "(" && close == ")") || (last == "[" && close == "]") || (last == "{" && close == "}")
 }
 
-priv fn lsp_format(doc: blood.lsp.OpenDoc, enc: blood.lsp.PositionEncoding) -> Vec<blood.lsp.TextEdit> {
-    [blood.lsp.TextEdit { range: e.0.to_range(doc.index, doc.text, enc), new_text: e.1.clone() } for e in lsp_format_edits(doc.text)]
+/// With a range, only the lines it touches change.
+priv fn lsp_format(doc: blood.lsp.OpenDoc, range: Option<blood.lsp.Range>, enc: blood.lsp.PositionEncoding) -> Vec<blood.lsp.TextEdit> {
+    let edits = [blood.lsp.TextEdit { range: e.0.to_range(doc.index, doc.text, enc), new_text: e.1.clone() } for e in lsp_format_edits(doc.text)]
+    let .Some(r) = range else { return edits }
+    // A selection of whole lines ends at the start of the line after them.
+    let whole = r.end.character == 0 && r.end.line > r.start.line
+    let last = if whole { r.end.line - 1 } else { r.end.line }
+    [e.clone() for e in edits if e.range.start.line >= r.start.line && e.range.start.line <= last]
 }

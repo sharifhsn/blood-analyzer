@@ -155,7 +155,7 @@ pub enum EditorQuery {
     Tokens { range: Option<Range> }
     Actions { range: Range }
     FixAll
-    Format
+    Format { range: Option<Range> }
 }
 
 pub enum EditorResult {
@@ -230,7 +230,10 @@ priv fn editor_request(mut s: Server, move id: RpcId, method: str, raw: str) -> 
         else { return send_event(encode_rpc_response(rpc_ok(id, "[]"))) }
     } else if method == "textDocument/formatting" {
         let p = std.json.decode<DocumentSymbolParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid formatting request")
-        (p.text_document.uri, EditorQuery.Format)
+        (p.text_document.uri, EditorQuery.Format { range: .None })
+    } else if method == "textDocument/rangeFormatting" {
+        let p = std.json.decode<InlayHintParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid range formatting request")
+        (p.text_document.uri, EditorQuery.Format { range: .Some(p.range) })
     } else if method == "textDocument/rename" {
         let p = std.json.decode<RenameParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid rename request")
         (p.text_document.uri, EditorQuery.Rename { position: p.position, new_name: p.new_name })

@@ -189,6 +189,7 @@ pub fn default_capabilities(enc: PositionEncoding) -> ServerCapabilities {
         code_action_provider: ActionOptions { code_action_kinds: ["quickfix", FIX_ALL_KIND] },
         completion_provider: CompletionOptions { trigger_characters: ["."] },
         document_formatting_provider: true,
+        document_range_formatting_provider: true,
         document_symbol_provider: true,
         workspace_symbol_provider: true,
         folding_range_provider: true,
@@ -413,7 +414,7 @@ fn handle_request(mut s: Server, move id: RpcId, method: str, params_json: str) 
         method == "textDocument/selectionRange" || method == "textDocument/prepareCallHierarchy" || method == "callHierarchy/incomingCalls" || method == "callHierarchy/outgoingCalls" ||
         method == "textDocument/prepareRename" || method == "textDocument/rename" ||
         method == "textDocument/semanticTokens/full" || method == "textDocument/semanticTokens/range" ||
-        method == "textDocument/codeAction" || method == "textDocument/formatting" {
+        method == "textDocument/codeAction" || method == "textDocument/formatting" || method == "textDocument/rangeFormatting" {
         return editor_request(mut s, id, method, params_json)
     }
     if method == "textDocument/inlayHint" {

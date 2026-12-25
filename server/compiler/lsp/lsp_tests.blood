@@ -2021,7 +2021,7 @@ test "editor requests negotiate the legend and reject cancelled or malformed edi
     let s = Server.new("test")
     let host = lsp_test_host()
     let init = lsp_test_step(mut s, mut host, r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}"#)
-    for key in ["signatureHelpProvider", "semanticTokensProvider", "documentHighlightProvider", "renameProvider", "codeActionProvider", "typeDefinitionProvider", "implementationProvider", "callHierarchyProvider", "selectionRangeProvider", "documentFormattingProvider"] {
+    for key in ["signatureHelpProvider", "semanticTokensProvider", "documentHighlightProvider", "renameProvider", "codeActionProvider", "typeDefinitionProvider", "implementationProvider", "callHierarchyProvider", "selectionRangeProvider", "documentFormattingProvider", "documentRangeFormattingProvider"] {
         assert init[0].contains(key)
     }
     let _ = lsp_test_step(mut s, mut host, r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#)
@@ -2031,6 +2031,9 @@ test "editor requests negotiate the legend and reject cancelled or malformed edi
     assert version == 3 && query is .Tokens { range: .None }
     let _ = s.step(r#"{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":2}}"#)
     assert server_apply(mut s, .Editor { id: id.clone(), result: .Empty, token }).is_empty()
+    let part = s.step(r#"{"jsonrpc":"2.0","id":4,"method":"textDocument/rangeFormatting","params":{"textDocument":{"uri":"file:///a"},"range":{"start":{"line":1,"character":0},"end":{"line":2,"character":0}},"options":{"tabSize":4,"insertSpaces":true}}}"#)
+    let .Action { action: .Editor { query: .Format { range: .Some(lines) }, .. } } = part[0] else { assert false; return }
+    assert lines.start.line == 1 && lines.end.line == 2
     let bad = lsp_test_step(mut s, mut host, r#"{"jsonrpc":"2.0","id":3,"method":"textDocument/rename","params":{"textDocument":{"uri":"file:///a"},"position":{"line":0,"character":3}}}"#)
     assert bad[0].contains("-32602")
 }

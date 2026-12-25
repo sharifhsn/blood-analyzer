@@ -189,6 +189,6 @@ priv fn lsp_editor_query(
         .Tokens { range } => .Tokens(lsp_semantic_tokens(be, doc, range))
         .Actions { range } => .Actions(lsp_actions(be, doc, range))
         .FixAll => .Actions(lsp_fix_all(be, doc))
-        .Format => .Formatted(lsp_format(doc, enc))
+        .Format { range } => .Formatted(lsp_format(doc, range, enc))
     }
 }

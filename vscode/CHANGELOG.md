@@ -4,7 +4,7 @@
 
 - Run tests from the button beside each `test`, or from the Testing view. A failure shows on the line where it happened.
 - Run Tests That Reach This Function, in the editor's right-click menu, runs only the tests that call a function, directly or through others.
-- Format Document corrects indentation and removes trailing spaces. It keeps your line breaks, and leaves a file alone while a bracket is missing.
+- Format Document and Format Selection correct indentation and remove trailing spaces. They keep your line breaks, and leave a file alone while a bracket is missing.
 - Fix a mistake everywhere in a file at once, such as every old `let mut` or every missing `mut` at a call. The Fix All command applies every fix that has only one right answer, and `"editor.codeActionsOnSave": { "source.fixAll.blood": "explicit" }` does it when you save.
 - Hover describes struct fields, enum variants, trait and `impl` methods, error types, and standard library and built-in types.
 - Go to Definition works on fields, variants and methods, and on a declaration's own name.
