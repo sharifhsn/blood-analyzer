@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - Run tests from the button beside each `test`, or from the Testing view. A failure shows on the line where it happened.
 - Run Tests That Reach This Function, in the editor's right-click menu, runs only the tests that call a function, directly or through others.

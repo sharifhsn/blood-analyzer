@@ -2,7 +2,7 @@
   "name": "blood-analyzer",
   "displayName": "Blood Analyzer",
   "description": "Native Blood completion, ownership information, rename, inlay hints, compiler diagnostics and quick fixes.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "bloodVersion": "0.0.22",
   "publisher": "sharifhsn",
   "author": "Sharif (sharifhsn)",
