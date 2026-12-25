@@ -334,6 +334,22 @@ priv fn lsp_std_hover(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> O
     .None
 }
 
+/// The variant `word` at `at`, when the compiler has resolved which enum it belongs to.
+priv fn lsp_resolved_variant(be: LspBackend, doc: blood.lsp.OpenDoc, at: u64, word: str) -> Option<LspField> needs { std.sys.Fs } {
+    let snap = be.snapshots.get_cloned(doc.uri) ?? return .None
+    if snap.text != doc.text { return .None }
+    let rows: Vec<u64> = []
+    if be.nav_by_uri.get_view_str(doc.uri) is .Some(nav) && lsp_doc_nav_lookup(nav, at) is .Some(hit) && hit.target is .Def { def_index } {
+        rows.push(def_index)
+    }
+    if snap.index.lookup(at) is .Some(hit) && hit.def_index < be.defs.len() && lsp_resolve_target(be, hit, false) is .Some(row) { rows.push(row) }
+    for row in rows {
+        if row >= be.defs.len() || be.defs[row].tag != "enum" { continue }
+        if lsp_field_named(be, row, word) is .Some(found) && found.variant { return .Some(found) }
+    }
+    .None
+}
+
 /// The field, variant or method used or declared at `off`, with the span of the name under the cursor.
 /// Returns nothing when its owner is not known to be a type in the workspace.
 priv fn lsp_field_at(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Option<(LspField, blood.lsp.ByteSpan)> needs { std.sys.Fs } {
@@ -342,7 +358,13 @@ priv fn lsp_field_at(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Op
     let end = off
     while start > 0 && lsp_is_ident_byte(doc.text.byte(start - 1)) { start -= 1 }
     while end < doc.text.len() && lsp_is_ident_byte(doc.text.byte(end)) { end += 1 }
-    if start == end { return .None }
+    if start == end {
+        // The dot of `.Ready` stands for the name after it.
+        if off + 1 < doc.text.len() && doc.text.byte(off) == '.' && lsp_is_ident_byte(doc.text.byte(off + 1)) {
+            return lsp_field_at(mut be, doc, off + 1)
+        }
+        return .None
+    }
     let word = doc.text[start..end].clone()
     let span = blood.lsp.ByteSpan.new(start, end)
     if start == 0 || doc.text.byte(start - 1) != '.' {
@@ -362,6 +384,7 @@ priv fn lsp_field_at(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Op
     if !upper && end < doc.text.len() && doc.text.byte(end) == '(' {
         return .Some((lsp_called_method(be, doc, off, word) ?? return .None, span))
     }
+    if upper && lsp_resolved_variant(be, doc, start, word) is .Some(found) { return .Some((found, span)) }
     let tree = lsp_cursor_tree(be, doc, start, end) ?? return .None
     let ns = tree.ns.clone()
     for scope in tree.scopes { if scope.span.lo.to_u64() < start { ns = scope.ns.clone() } }

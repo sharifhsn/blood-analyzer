@@ -1,5 +1,5 @@
 /// Refresh, request handlers, and stdio loop for the `blood lsp` backend.
-namespace blood.drive;
+namespace blood.drive
 
 /// Read all non-upstream user declarations from an already-authenticated lazy checkout catalog.
 /// Shares the lazy catalog walk with `compiler/drive/qv2/evidence.blood` so the LSP keeps `std` rows
@@ -46,6 +46,7 @@ priv fn lsp_single_fault_reply(
 priv fn lsp_clear_index(mut be: LspBackend) {
     be.defs = []
     be.defs_by_path = Map.new()
+    be.expr_targets = Map.new()
     be.snapshots = blood.lsp.SnapshotStore.new()
     be.nav_by_uri = Map.new()
     be.inlay_hints = Map.new()
@@ -257,7 +258,7 @@ priv fn lsp_refresh_attempt(mut be: LspBackend, recover: bool) -> blood.lsp.LspR
     }
     let overlay_used = false
     if patch is .None {
-        patch = be.std_lib.overlay(mut disk, be.cfg.root, std_cache, cmd, mut owner, capture.delta, workers, program.names, mut decls, mut sites)
+        patch = be.std_lib.overlay(mut disk, be.cfg.root, std_cache, cmd, mut owner, capture.delta, workers, program.names, mut decls, mut sites, capture.test_paths)
         overlay_used = patch is .Some(_)
     }
     if patch is .None && !using_scratch && request.upstream is .Some(_) && owner.owner().generation.value != 0u64 {
@@ -285,7 +286,7 @@ priv fn lsp_refresh_attempt(mut be: LspBackend, recover: bool) -> blood.lsp.LspR
         }
         sites = ImportSites {}
         let imported_edits: Vec<blood_core.EditOp> = try {
-            import_query_edits(mut owner, be.std_lib, kept_delta, .WhenClean, [], workers, program.names, mut decls, mut sites)?
+            import_query_edits(mut owner, be.std_lib, kept_delta, .WhenClean, [], workers, program.names, mut decls, mut sites, capture.test_paths)?
         } catch {
             fault => {
                 if !(fault is .Query(_)) {
@@ -435,6 +436,7 @@ priv fn lsp_refresh_attempt(mut be: LspBackend, recover: bool) -> blood.lsp.LspR
             }
         }
     }
+    lsp_enrich_implicit_variants(mut be, mut cs, read, uri_by_rel, by_uri)
     if plan is .Some(lint) {
         if (try lsp_lint_diagnostics(be, mut cs, read, program, lint, upstream_paths, mut file_cache, mut by_uri)) is .Err(fault) {
             lsp_log("lint failed: ${qv2_query_fault_text(fault)}")
@@ -463,7 +465,9 @@ priv fn lsp_lookup_doc(be: LspBackend, doc: blood.lsp.OpenDoc, byte_offset: u64)
 priv fn lsp_resolve_target(be: LspBackend, hit: blood.lsp.LookupHit, include_self: bool) -> Option<u64> {
     let d = be.defs[hit.def_index]
     if hit.expr_id is .Some(eid) {
-        if d.expr_targets.get_cloned(eid) is .Some(to) && to < be.defs.len() {
+        if be.expr_targets.get_view(hit.def_index) is .Some(targets)
+            && targets.get_cloned(eid) is .Some(to)
+            && to < be.defs.len() {
             return .Some(to)
         }
     }
@@ -482,8 +486,7 @@ priv fn lsp_def_location(
     let uri = lsp_uri_for_rel(be, be.uri_by_rel, target.path) ?? return .None
     // Prefer the last-good snapshot for open documents because `selection_span` was computed
     // against that snapshot rather than an unindexed syntax-errored live buffer.
-    let (text, li) = lsp_read_file_text(be, be.uri_by_rel, target.path, mut cache, true) ?? return .None
-    let range = target.selection_span.to_range(li, text, be.encoding)
+    let range = lsp_cached_snapshot_range(be, target.path, target.selection_span, mut cache) ?? return .None
     .Some(blood.lsp.Location { uri, range })
 }
 
@@ -639,10 +642,11 @@ priv fn lsp_handle_initialize(mut be: LspBackend, root_uri: Option<str>, root_pa
     let canon_root = lsp_resolve_path(lsp_normalize_abs(cwd, discovered))
     be.cfg.root = canon_root.clone()
     be.client_root = lsp_client_root_for(abs_raw, canon_raw, canon_root)
-    if be.cfg.db.len() == 0u64 {
-        be.cfg.db = lsp_normalize_abs(be.cfg.root, DRIVE_DEFAULT_DB)
+    if be.cfg.db.len() == 0 {
+        be.cfg.db = lsp_resolve_default_db(be.cfg.root, be.cfg.slot, be.cfg.cache_root)
     } else {
-        be.cfg.db = lsp_normalize_abs(cwd, be.cfg.db)
+        let abs_db = lsp_normalize_abs(cwd, be.cfg.db)
+        be.cfg.db = if be.cfg.db_from_env { lsp_check_env_db(be.cfg.root, abs_db) } else { abs_db }
     }
     be.roots_ready = true
 }

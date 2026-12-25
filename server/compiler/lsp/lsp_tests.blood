@@ -2037,3 +2037,11 @@ test "editor requests negotiate the legend and reject cancelled or malformed edi
     let bad = lsp_test_step(mut s, mut host, r#"{"jsonrpc":"2.0","id":3,"method":"textDocument/rename","params":{"textDocument":{"uri":"file:///a"},"position":{"line":0,"character":3}}}"#)
     assert bad[0].contains("-32602")
 }
+
+test "lsp uri: uri_to_rel_path_in preserves literal backslashes on POSIX" {
+    assert uri_to_rel_path_in("file:///workspace/a%5Cb.blood", "/workspace", .Posix)? == .Some("a\\b.blood")
+    assert uri_to_rel_path_in("file:///workspace/..%5Cnote.blood", "/workspace", .Posix)? == .Some("..\\note.blood")
+    assert uri_to_rel_path_in("file:///other/b.blood", "/workspace", .Posix)? is .None
+    assert uri_to_rel_path_in("file:///C:/workspace/a/b.blood", "C:\\workspace", .Windows)? == .Some("a/b.blood")
+    assert uri_to_rel_path_in("file:///C:/other/b.blood", "C:\\workspace", .Windows)? is .None
+}
