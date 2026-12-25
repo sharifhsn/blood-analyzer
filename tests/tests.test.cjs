@@ -42,6 +42,12 @@ test('names the declaration around a line', () => {
   assert.deepEqual([at(0),at(12),at(14),at(17)], [undefined,undefined,undefined,undefined])
 })
 
+test('a test, a comment or a gap belongs to no function', () => {
+  const at = (text,line) => declarationAt(text,line)
+  const text = 'fn one() -> u64 { 7 }\n\n/// Two.\ntest "tray" {\n    one()\n}\nfn long(\n    a: u64,\n) -> u64 {\n    a\n}\n'
+  assert.deepEqual([0,1,2,3,4,6,7,8,9,10,11].map(n => at(text,n)), ['one',undefined,undefined,undefined,undefined,'long','long','long','long','long',undefined])
+})
+
 test('reads which tests reach a function', () => {
   assert.deepEqual([...reached(JSON.stringify({choices:[seen('Complete')],refusals:[]}),'').results.keys()], ['demo.a'])
   assert.deepEqual(reached(JSON.stringify({choices:[],refusals:[{name:'',why:'no matching tests'}]}),''), {results:new Map()})

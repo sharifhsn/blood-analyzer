@@ -22,11 +22,13 @@ function findTests(text) {
 function declarationAt(text, line) {
   const lines = text.split(/\r?\n/)
   for (let at = Math.min(line,lines.length-1); at>=0; at--) {
-    // Only a declaration starts at the left edge. A closing brace ends the one above.
-    if (at<line && /^\}/.test(lines[at])) return
+    // Only a declaration starts at the left edge, apart from the `)` of a long signature.
+    if (/^(\s|\)|$)/.test(lines[at])) continue
+    if (at===line && lines[at].startsWith('}')) continue
+    // One that closes above the cursor does not hold it.
+    if (at<line && /\}\s*$/.test(lines[at])) return
     const match = lines[at].match(/^(?:@\w[\w.]*(?:\([^)]*\))?\s+)*(?:(?:pub|priv|linear|extern|unsafe)\s+)*(\w+)\s+([\w.]+)/)
-    if (!match || /^\s/.test(lines[at])) continue
-    if (!['fn','struct','enum'].includes(match[1])) return
+    if (!match || !['fn','struct','enum'].includes(match[1])) return
     const namespace = text.match(/^\s*namespace\s+([\w.]+)/m)?.[1]
     return (namespace?namespace+'.':'')+match[2]
   }
@@ -117,7 +119,7 @@ function register({projectFor, server, environment}) {
   }
   const scan = async () => {
     for (const uri of await vscode.workspace.findFiles('**/*.blood','**/{.blood,node_modules,target}/**',2000)) {
-      if (vscode.workspace.textDocuments.some(d => d.uri.toString()===uri.toString())) continue
+      if (!projectFor(uri) || vscode.workspace.textDocuments.some(d => d.uri.toString()===uri.toString())) continue
       update(uri,Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8'))
     }
   }
