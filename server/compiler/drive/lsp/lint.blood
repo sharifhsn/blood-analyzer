@@ -82,6 +82,7 @@ priv fn lsp_lint_diagnostics(
     be: LspBackend, mut cs: blood.query.QuerySession, read: K2Read, program: blood.drive_core.PkgProgram,
     plan: LspLintPlan, upstream_paths: Set<str>,
     mut cache: Map<str, (str, blood.lsp.LineIndex)>, mut by_uri: Map<str, Vec<blood.lsp.Diagnostic>>,
+    mut rewrites: Map<str, Vec<LspRewrite>>,
 ) needs { std.sys.Fs } fails { blood.query.QueryFault } {
     let entries = be.lint_entries.view_of()
     let decls = read.decls.view_of()
@@ -99,7 +100,7 @@ priv fn lsp_lint_diagnostics(
         if result is .Done(_, reached) { wiring = reached }
     }
     let names = Map.new<blood_core.DefId, str>()
-    let (report, _, contexts, paths) = lint_k2_stream_report(
+    let (report, fixes, contexts, paths) = lint_k2_stream_report(
         mut cs, read.sites, entries, decls, plan.mounted, .Some(plan.paths.clone()), .None,
         wiring, plan.cfg, entry_at, read.decl_at, mut names,
     )?
@@ -113,5 +114,8 @@ priv fn lsp_lint_diagnostics(
         if lsp_ws_to_diagnostic(be, wd, path, be.uri_by_rel, upstream_paths, mut cache, be.encoding) is .Some((uri, diag)) {
             by_uri.push_entry<str, blood.lsp.Diagnostic>(uri, diag)
         }
+    }
+    if !fixes.is_empty() {
+        lsp_plan_rewrites(be, mut cs, read.sites, program, fixes, entry_at, mut names, mut rewrites)?
     }
 }

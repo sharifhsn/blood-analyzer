@@ -24,6 +24,7 @@ priv fn lsp_quick_fix(
         return .Some(lsp_one_fix(doc, diag, "Remove mut from let", blood.lsp.ByteSpan.new(span.lo, end), "", be.encoding))
     }
     if !be.current_index { return .None }
+    if code == "missing_struct_field" { return lsp_fill_fields(be, doc, diag) }
     if code == "unused_local" {
         let hit = lsp_occurrence_at(be, doc, span.lo) ?? return .None
         if !hit.declaration || hit.symbol.local is .None || hit.span != span || !lsp_plain_name(text) { return .None }
@@ -138,6 +139,10 @@ priv fn lsp_actions(be: LspBackend, doc: blood.lsp.OpenDoc, range: blood.lsp.Ran
     for diag in items.view_of() {
         if blood.lsp.compare_positions(lsp_fix_start(doc, diag, be.encoding), range.end) is .Greater ||
             blood.lsp.compare_positions(diag.range.end, range.start) is .Less { continue }
+        if diag.code == .Some("unhandled_failure") {
+            let actions = lsp_failure_actions(be, doc, diag)
+            if !actions.is_empty() { out.append_move(move actions); continue }
+        }
         if lsp_quick_fix(be, doc, diag) is .Some(action) { out.push(action) }
         for action in lsp_text_fixes(be.defs, doc, diag, be.encoding) { out.push(action.clone()) }
     }
@@ -192,6 +197,7 @@ priv fn lsp_editor_query(
             if quick {
                 items = lsp_actions(be, doc, range)
                 items.append_move(lsp_checked_fills(be, doc, range))
+                items.append_move(lsp_rewrite_fixes(be, doc, range))
             }
             if rewrite && lsp_type_refactor(be, doc, range) is .Some(action) { items.push(action) }
             .Actions(move items)

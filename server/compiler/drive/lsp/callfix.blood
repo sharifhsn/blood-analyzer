@@ -57,6 +57,13 @@ priv fn lsp_field_edit(text: str, literal: blood.lsp.ByteSpan, message: str) -> 
     while hi < message.len() && lsp_is_ident_byte(message.byte(hi)) { hi += 1 }
     if lo == hi { return .None }
     let name = message[lo..hi].clone()
+    let field = "$name: ${lsp_free_holes(text, name, 1)[0]}"
+    let (at, added) = lsp_insert_fields(text, literal, [field]) ?? return .None
+    .Some(("Add $name", blood.lsp.ByteSpan.new(at, at), added))
+}
+
+priv fn lsp_insert_fields(text: str, literal: blood.lsp.ByteSpan, fields: Vec<str>) -> Option<(u64, str)> {
+    if fields.is_empty() || literal.hi > text.len() { return .None }
     let body = text[literal.lo..literal.hi].clone()
     let ts = blood.parse_lex(body) ?? return .None
     let n = if ts.is_empty() { 0 } else { ts.len() - 1 }
@@ -65,14 +72,54 @@ priv fn lsp_field_edit(text: str, literal: blood.lsp.ByteSpan, message: str) -> 
     if close >= n { return .None }
     let last = ts[close - 1]
     let at = literal.lo + last.span.hi.to_u64()
-    let field = "$name: ${lsp_free_holes(text, name, 1)[0]}"
-    let added = if close == open + 1 { if text.byte(at) == '}' { " $field " } else { " $field" } }
-        else if ts[open + 1].newline {
-            let start = literal.lo + ts[open + 1].span.lo.to_u64()
-            let base = lsp_line_start(text, start)
-            "\n${text[base..start]}$field"
-        } else if last.text == "," { " $field" } else { ", $field" }
-    .Some(("Add $name", blood.lsp.ByteSpan.new(at, at), added))
+    let empty = close == open + 1
+    if ts[open + 1].newline {
+        let start = literal.lo + ts[open + 1].span.lo.to_u64()
+        let base = lsp_line_start(text, start)
+        if !lsp_only_indent(text, base, start) { return .None }
+        let indent = text[base..start].clone()
+        if empty { indent.push("    ") }
+        let sep = if last.text == "," { ",\n$indent" } else { "\n$indent" }
+        let lines = std.text.join(fields, sep)
+        let comma = if last.text == "," { "," } else { "" }
+        return .Some((at, "\n$indent$lines$comma"))
+    }
+    let joined = std.text.join(fields, ", ")
+    let added = if empty { if text.byte(at) == '}' { " $joined " } else { " $joined" } }
+        else if last.text == "," { " $joined," } else { ", $joined" }
+    .Some((at, added))
+}
+
+/// Use the resolved struct and its required fields. A default, a spread,
+/// or a private layout is never a reason to manufacture a new value.
+priv fn lsp_fill_fields(
+    be: LspBackend, doc: blood.lsp.OpenDoc, diag: blood.lsp.Diagnostic,
+) -> Option<blood.lsp.CodeAction> {
+    let span = blood.lsp.range_to_span(doc.index, doc.text, diag.range, be.encoding)
+    let hit = lsp_occurrence_at(be, doc, span.lo) ?? return .None
+    if hit.symbol.local is .Some || hit.declaration { return .None }
+    let d = be.defs[hit.symbol.row]
+    if d.tag != "struct" || d.is_upstream_std { return .None }
+    let tree = blood.parse(doc.text) ?? return .None
+    for expr in tree.exprs {
+        if expr.span.lo.to_u64() != span.lo || expr.span.hi.to_u64() != span.hi { continue }
+        let .Construct { fields, update: .None, .. } = expr.kind else { continue }
+        let missing: Vec<str> = []
+        let taken = doc.text.clone()
+        for (name, field) in d.members {
+            if field.has_default || fields.any(|f| f.name == name) { continue }
+            if field.private || !lsp_plain_name(name) { return .None }
+            let hole = lsp_free_holes(taken, name, 1)[0].clone()
+            taken.push(" $hole")
+            missing.push("$name: $hole")
+        }
+        if missing.len() < 2 { return .None }
+        let (at, added) = lsp_insert_fields(doc.text, span, missing) ?? return .None
+        let title = "Add ${missing.len()} missing fields"
+        return .Some(lsp_one_fix(doc, diag, title, blood.lsp.ByteSpan.new(at, at),
+            lsp_match_eol(added, ws_line_ending(doc.text)), be.encoding))
+    }
+    .None
 }
 
 /// Where to copy a value that is used at `off` after it was given away. `None` unless exactly one

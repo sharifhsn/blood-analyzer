@@ -372,6 +372,69 @@ OPTIONS = dict(bloodAnalyzer=dict(functionHints=True, callHints=True, typeHints=
                                   parameterHints=False, referenceLens=True, callSnippets=False))
 
 
+def repairs(ws):
+    prefix = """namespace demo
+pub enum Mistake { Missing, Bad }
+pub fn read() -> str fails { Mistake } { fail .Bad }
+"""
+    for clause in ('', ' fails { Mistake }'):
+        text = prefix + 'pub fn load() -> str' + clause + ' { read() }\n'
+        ws.change(text)
+        actions = {a['title']: a for a in ws.actions(text.rindex('read()'), 'quickfix')}
+        assert {'Propagate Mistake', 'Add catch arms'} <= set(actions), (actions, ws.errors())
+        propagate = ws.edit(actions['Propagate Mistake']['edit']['changes'][ws.c.doc['uri']])
+        caught = ws.edit(actions['Add catch arms']['edit']['changes'][ws.c.doc['uri']])
+        assert propagate == prefix + 'pub fn load() -> str fails { Mistake } { read()? }\n', propagate
+        ws.change(propagate)
+        assert not ws.errors()
+        assert 'Mistake.Missing => $todo' in caught and 'Mistake.Bad => $todo2' in caught
+        ws.change(caught)
+        assert [d['code'] for d in ws.errors()] == ['typed_hole'] * 2, ws.errors()
+        ws.change(caught.replace('$todo2', '"bad"').replace('$todo', '"missing"'))
+        assert not ws.errors(), ws.errors()
+    for nl, literal in [('\n', 'Profile { id }'), ('\r\n', 'Profile {\n        id,\n    }')]:
+        text = ('namespace demo\npub struct Profile { pub id: u64, pub name: str, pub age: u64 = 0, pub active: bool }\n'
+                'pub fn make(id: u64) -> Profile {\n    ' + literal + '\n}\n').replace('\n', nl)
+        ws.change(text)
+        items = ws.actions(text.rindex('Profile {'), 'quickfix')
+        fills = [a for a in items if a['title'] == 'Add 2 missing fields']
+        assert len(fills) == 1, (items, ws.errors())
+        fixed = ws.edit(fills[0]['edit']['changes'][ws.c.doc['uri']])
+        assert 'name: $name' in fixed and 'active: $active' in fixed and '$age' not in fixed, fixed
+        if nl == '\r\n':
+            assert '\n' not in fixed.replace(nl, ''), fixed
+        ws.change(fixed.replace('$name', '"name"').replace('$active', 'true'))
+        assert not ws.errors(), ws.errors()
+    print('ok propagation, catch arms, required fields, defaults and line endings')
+
+
+def rewrites(ws):
+    cases = [
+        ('pub fn simple(n: u64) -> u64 { provide { std.mem.Arena } { n } }',
+         'provide', 'Remove unused arena', 'n'),
+        ('pub fn size(xs: Vec<str>) -> u64 { match xs.get_cloned(0) { .Some(v) => v.len(), .None => 0 } }',
+         'get_cloned', 'Borrow with get_view', 'xs.get_view(0)'),
+        ('pub fn size(xs: Map<u64, str>, key: u64) -> u64 { if xs.get_cloned(key) is .Some(v) { v.len() } else { 0 } }',
+         'get_cloned', 'Borrow with get_view', 'xs.get_view(key)'),
+    ]
+    for body, marker, title, expected in cases:
+        text = 'namespace demo\n// 🎨\n' + body + '\n'
+        ws.change(text)
+        actions = ws.actions(text.index(marker), 'quickfix')
+        matching = [a for a in actions if a['title'] == title]
+        assert len(matching) == 1, (body, actions, ws.c.out[-1])
+        applied = ws.edit(matching[0]['edit']['changes'][ws.c.doc['uri']])
+        assert marker not in applied and expected in applied, applied
+        ws.change(applied)
+        assert not ws.errors(), ws.errors()
+        assert not ws.actions(applied.index(expected), 'quickfix')
+    # Keeping an owned result is different from only reading a matched value.
+    owned = 'namespace demo\npub fn copy(xs: Vec<str>) -> Option<str> { xs.get_cloned(0) }\n'
+    ws.change(owned)
+    assert not ws.actions(owned.index('get_cloned'), 'quickfix')
+    print('ok compiler-planned arena and collection rewrites, and owned-result exclusion')
+
+
 def snapshot(root):
     return {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file()}
 
@@ -392,6 +455,8 @@ def run(server, encoding):
             access(ws)
             links(ws)
             symbols(ws)
+            repairs(ws)
+            rewrites(ws)
         with Client(server, root) as c:
             snippets(Workspace(c, encoding, snippets=True))
         with Client(server, root) as c:

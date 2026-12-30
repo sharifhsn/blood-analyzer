@@ -121,3 +121,74 @@ priv fn lsp_signature_fix(doc: blood.lsp.OpenDoc, diag: blood.lsp.Diagnostic, of
     let list = std.text.join(names, ", ")
     .Some(lsp_one_fix(doc, diag, "Add $list to $word", blood.lsp.ByteSpan.new(at, at), added, enc))
 }
+
+/// A missing propagation marker and a missing fails row are one change.
+/// Keep a caller's existing clauses and the intervening function body intact.
+priv fn lsp_failure_actions(
+    be: LspBackend, doc: blood.lsp.OpenDoc, diag: blood.lsp.Diagnostic,
+) -> Vec<blood.lsp.CodeAction> {
+    let errors = lsp_unhandled_errors(diag.message)
+    if errors.is_empty() { return [] }
+    let span = blood.lsp.range_to_span(doc.index, doc.text, diag.range, be.encoding)
+    if span.hi <= span.lo || span.hi > doc.text.len() || doc.text.byte(span.hi - 1) != ')' { return [] }
+    if span.hi < doc.text.len() && doc.text.byte(span.hi) == '?' { return [] }
+    let tree = blood.parse(doc.text) ?? return []
+    let call = false
+    for expr in tree.exprs {
+        if expr.span.lo.to_u64() > span.lo || expr.span.hi.to_u64() < span.hi { continue }
+        if expr.kind is .Closure { return [] }
+        if expr.span.lo.to_u64() == span.lo && expr.span.hi.to_u64() == span.hi &&
+            expr.kind is .Call | .DotCall { call = true }
+    }
+    if !call { return [] }
+    let ns = lsp_namespace_above(blood.parse_lex(doc.text) ?? return [], span.lo)
+    let names = [lsp_short_name(ns, t) for t in errors]
+    let at = blood.lsp.ByteSpan.new(span.hi, span.hi)
+    let out: Vec<blood.lsp.CodeAction> = []
+    for item in tree.items {
+        let infer = item.kind is .Test
+        let body = match item.kind {
+            .Fn { body, .. } | .Test { body, .. } => body
+            _ => continue
+        }
+        if !lsp_inside(tree, body, span.lo) { continue }
+        let title = "Propagate ${std.text.join(names, ", ")}"
+        let edits: Vec<blood.lsp.TextEdit> = []
+        if !infer && lsp_widen_signature(doc.text, span.lo, "fails", names) is .Some((pos, clause)) {
+            if pos >= span.lo { return [] }
+            let range = doc.index.span_to_range(doc.text, pos, pos, be.encoding)
+            edits.push(blood.lsp.TextEdit { range, new_text: clause })
+        }
+        edits.push(blood.lsp.TextEdit { range: at.to_range(doc.index, doc.text, be.encoding), new_text: "?" })
+        let changes = Map.new<str, Vec<blood.lsp.TextEdit>>()
+        changes.insert(doc.uri.clone(), edits)
+        out.push(blood.lsp.CodeAction {
+            title, diagnostics: [diag.clone()], edit: blood.lsp.WorkspaceEdit { changes },
+        })
+        break
+    }
+    // Catch patterns spell the type explicitly. Use its indexed variants,
+    // never copy unrelated variant names from the diagnostic's prose.
+    let patterns: Vec<str> = []
+    for i in 0..names.len() {
+        let name = names[i]
+        if lsp_type_row(be, "enum", ns, errors[i]) is .Some(row) {
+            let d = be.defs[row]
+            if d.variants.is_empty() || d.members.any(|f| f.1.variant && f.1.private) { return out }
+            for v in d.variants { patterns.push("$name${lsp_arm_pattern(v)}") }
+        } else if lsp_type_row(be, "struct", ns, errors[i]) is .Some {
+            patterns.push("$name { .. }")
+        } else { return out }
+    }
+    if patterns.is_empty() { return out }
+    let holes = lsp_free_holes(doc.text, "todo", patterns.len())
+    let lo = lsp_line_start(doc.text, span.lo)
+    let end = lo
+    while end < span.lo && lsp_is_hspace(doc.text.byte(end)) { end += 1 }
+    let indent = doc.text[lo..end].clone()
+    let added = " catch {"
+    for i in 0..patterns.len() { added.push("\n$indent    ${patterns[i]} => ${holes[i]}") }
+    added.push("\n$indent}")
+    out.push(lsp_one_fix(doc, diag, "Add catch arms", at, lsp_match_eol(added, ws_line_ending(doc.text)), be.encoding))
+    out
+}

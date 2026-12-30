@@ -1,0 +1,110 @@
+/// Plan compiler lint rewrites against the captured buffer. The CLI also
+/// uses these scopes to distinguish std methods from same-named user code.
+/// An edit stays a suggestion until the client chooses it.
+namespace blood.drive
+
+priv struct LspRewrite {
+    priv code: str
+    priv title: str
+    priv span: blood.lsp.ByteSpan
+    priv after: str
+}
+
+/// Keep a rewrite only when Blood anchored it to the requested expression
+/// and the before-image still matches the exact live bytes.
+priv fn lsp_plan_rewrite(
+    scope: blood.find.Scope, fx: LintExprFix, base: u64, text: str,
+) -> Option<LspRewrite> {
+    let fd = scope.defs[0]
+    let (replacement, title) = match fx.rule {
+        .NeedlessGetCloned => {
+            if fd.dot_sites.is_empty() { return .None }
+            (fx.to.clone(), "Borrow with get_view")
+        }
+        .DeadProvideArena => {
+            let body = blood.find.item_body(fd.source, fd.prefix)
+            let after = lint_dead_arena_to(fd, body, fx.expr) ?? return .None
+            (move after, "Remove unused arena")
+        }
+        _ => return .None
+    }
+    let rule = blood.find.Rule {
+        pattern: fx.pattern.clone(), into: .Each { to: move replacement },
+        paths: [], only_exprs: .Some([fx.expr]),
+    }
+    let plan = blood.find.plan(scope, [rule], .Some([0u64])) ?? return .None
+    if plan.edits.len() != 1 { return .None }
+    let edit = plan.edits[0]
+    let lo = base + edit.lo
+    let hi = base + edit.hi
+    if edit.expr != fx.expr.to_u64() || lo >= hi || hi > text.len() || edit.after == edit.before { return .None }
+    if !blood.rewrite.is_edit_boundary(text, lo) || !blood.rewrite.is_edit_boundary(text, hi) { return .None }
+    if text[lo..hi] != edit.before { return .None }
+    .Some(LspRewrite {
+        code: blood.lint.RuleId.code(fx.rule), title, span: blood.lsp.ByteSpan.new(lo, hi), after: edit.after.clone(),
+    })
+}
+
+priv fn lsp_plan_rewrites(
+    be: LspBackend, mut cs: blood.query.QuerySession, sites: ImportSites,
+    program: blood.drive_core.PkgProgram, fixes: Vec<LintExprFix>,
+    entry_at: Map<blood_core.DefId, u64>, mut names: Map<blood_core.DefId, str>,
+    mut rewrites: Map<str, Vec<LspRewrite>>,
+) needs { std.sys.Fs } fails { blood.query.QueryFault } {
+    if !cs.is_clean() || !be.recovery.errors.is_empty() { return }
+    let groups = Map.new<blood_core.DefId, Vec<u64>>()
+    let needs_std = false
+    for i in 0..fixes.len() {
+        let f = fixes[i]
+        if !(f.rule is .NeedlessGetCloned | .DeadProvideArena) || !be.uri_by_rel.contains_str(f.path) { continue }
+        if f.rule is .NeedlessGetCloned { needs_std = true }
+        groups.push_entry<blood_core.DefId, u64>(f.id, i)
+    }
+    if groups.is_empty() { return }
+    let entries = be.lint_entries.view_of()
+    let trusted = if needs_std { lint_trusted_std_get_cloned(mut cs, entries, program)? } else { Set.new<blood_core.DefId>() }
+    for id in groups.keys_view() {
+        let indices = groups.get_view(id) ?? continue
+        let sample = fixes[indices[0]]
+        let uri = be.uri_by_rel.get_cloned_str(sample.path) ?? continue
+        let doc = be.open_docs.get_view_str(uri) ?? continue
+        let want = Set.new<u32>()
+        for i in indices.view_of() {
+            if fixes[i].rule is .NeedlessGetCloned { let _ = want.insert(fixes[i].expr) }
+        }
+        let .Some(es) = lint_expr_build_scope(mut cs, sites, entries, entry_at, trusted, sample, want, mut names)? else { continue }
+        if es.path != sample.path || es.scope.defs.len() != 1 { continue }
+        es.scope.defs[0].eol = ws_line_ending(doc.text)
+        for i in indices.view_of() {
+            let edit = lsp_plan_rewrite(es.scope, fixes[i], es.anchor.file_byte_lo.to_u64(), doc.text) ?? continue
+            rewrites.push_entry<str, LspRewrite>(uri.clone(), edit)
+        }
+    }
+}
+
+/// GetCloned changes the ownership of a result. Check the entire proposed
+/// overlay on demand, so a later mutation cannot invalidate the new view.
+priv fn lsp_rewrite_fixes(
+    be: LspBackend, doc: blood.lsp.OpenDoc, range: blood.lsp.Range,
+) -> Vec<blood.lsp.CodeAction> needs { std.os.Libc, std.sys.Fs, std.sys.Process } {
+    if !be.current_index || lsp_has_errors(be) { return [] }
+    let planned = be.rewrites.get_view_str(doc.uri) ?? return []
+    let diagnostics = be.diagnostics.get_view_str(doc.uri) ?? return []
+    let at = blood.lsp.range_to_span(doc.index, doc.text, range, be.encoding)
+    let out: Vec<blood.lsp.CodeAction> = []
+    for plan in planned.view_of() {
+        if at.hi < plan.span.lo || at.lo > plan.span.hi { continue }
+        for d in diagnostics.view_of() {
+            if !(d.code is .Some(code) && code == plan.code) { continue }
+            let target = blood.lsp.range_to_span(doc.index, doc.text, d.range, be.encoding)
+            if target.lo < plan.span.lo || target.hi > plan.span.hi { continue }
+            let trial = lsp_trial_backend(be)
+            defer lsp_backend_close(mut trial)
+            if lsp_accepts_edit(mut trial, doc, plan.span, plan.after) {
+                out.push(lsp_one_fix(doc, d, plan.title, plan.span, plan.after, be.encoding))
+            }
+            break
+        }
+    }
+    out
+}

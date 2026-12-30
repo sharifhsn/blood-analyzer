@@ -54,6 +54,7 @@ priv fn lsp_clear_index(mut be: LspBackend) {
     be.inlay_hints = Map.new()
     be.ownership = Map.new()
     be.call_access = Map.new()
+    be.rewrites = Map.new()
     be.holes = Map.new()
     be.local_types = Map.new()
     be.diagnostics = Map.new()
@@ -99,6 +100,7 @@ priv fn lsp_refresh_attempt(mut be: LspBackend, recover: bool) -> blood.lsp.LspR
     be.inlay_hints = Map.new()
     be.ownership = Map.new()
     be.call_access = Map.new()
+    be.rewrites = Map.new()
     be.holes = Map.new()
     be.local_types = Map.new()
     lsp_ensure_roots(mut be)
@@ -485,8 +487,11 @@ priv fn lsp_refresh_attempt(mut be: LspBackend, recover: bool) -> blood.lsp.LspR
     }
     lsp_enrich_implicit_variants(mut be, mut cs, read, uri_by_rel, by_uri)
     if plan is .Some(lint) {
-        if (try lsp_lint_diagnostics(be, mut cs, read, program, lint, upstream_paths, mut file_cache, mut by_uri)) is .Err(fault) {
+        let rewrites = Map.new<str, Vec<LspRewrite>>()
+        if (try lsp_lint_diagnostics(be, mut cs, read, program, lint, upstream_paths, mut file_cache, mut by_uri, mut rewrites)) is .Err(fault) {
             lsp_log("lint failed: ${qv2_query_fault_text(fault)}")
+        } else {
+            be.rewrites = move rewrites
         }
     }
     let types = Map.new<(u64, u32), LspLocalType>()

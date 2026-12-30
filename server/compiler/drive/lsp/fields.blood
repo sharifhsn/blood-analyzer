@@ -10,6 +10,7 @@ priv struct LspField {
     priv name_span: blood.lsp.ByteSpan
     priv span: blood.lsp.ByteSpan
     priv private: bool = false
+    priv has_default: bool = false
     priv variant: bool = false
     priv method: bool = false
     /// The variant that holds a payload field.
@@ -37,7 +38,7 @@ priv fn lsp_written_field(tree: blood.Surface, f: blood.SurfaceField, src: str, 
     let vis = if f.private || within != "" { "" } else { "pub " }
     .Some(LspField {
         owner: 0, sig: "$vis${f.name}: $written", head: lsp_type_name(tree, f.ty), doc: "",
-        name_span, span: lsp_member_span(f.span), private: f.private, within: within.clone(),
+        name_span, span: lsp_member_span(f.span), private: f.private, has_default: f.default is .Some, within: within.clone(),
     })
 }
 

@@ -123,6 +123,7 @@ priv struct LspBackend {
     priv inlay_hints: Map<str, Vec<blood.lsp.InlayHint>> = Map.new()
     priv ownership: Map<u64, str> = Map.new()
     priv call_access: Map<(u64, u32), str> = Map.new()
+    priv rewrites: Map<str, Vec<LspRewrite>> = Map.new()
     priv holes: Map<str, Vec<LspHole>> = Map.new()
     priv local_types: Map<(u64, u32), LspLocalType> = Map.new()
     priv diagnostics: Map<str, Vec<blood.lsp.Diagnostic>> = Map.new()
