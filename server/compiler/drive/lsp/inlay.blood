@@ -143,6 +143,7 @@ priv fn lsp_collect_hints(
         let doc = be.open_docs.get_view_str(uri) ?? continue
         let rows = be.defs_by_path.get_view_str(path) ?? continue
         let hints: Vec<blood.lsp.InlayHint> = []
+        let used = Set.new<u32>()
         if be.holes.get_view_str(uri) is .Some(holes) {
             for hole in holes.view_of() {
                 if doc.text[hole.span.lo..hole.span.hi].contains(":") { continue }
@@ -157,12 +158,17 @@ priv fn lsp_collect_hints(
             if !lsp_damaged(be, path, be.defs[i].span.lo) {
                 if !facts.contains(i) { facts.insert(i, analyzer_ownership(mut cs, read, be.defs[i])) }
                 if facts.get_view(i) is .Some(.Some(access)) {
-                    let report = lsp_access_note(access, [p.name.clone() for p in be.defs[i].params])
+                    let names = [p.name.clone() for p in be.defs[i].params]
+                    if be.options.function_hints {
+                        let summary = lsp_access_hint(access, names, be.defs[i].sig)
+                        lsp_push_access_hint(doc, be.encoding, be.defs[i].selection_span.hi, summary, mut used, mut hints)
+                    }
+                    let report = lsp_access_note(access, names)
                     if report != "" { ownership.insert(i, move report) }
                 }
-                lsp_call_access(be, mut cs, read, doc, row, be.defs[i], mut facts, mut calls)
+                lsp_call_access(be, mut cs, read, doc, row, be.defs[i], mut facts, mut calls, mut used, mut hints)
             }
-            lsp_argument_hints(be, read.defs[row], be.defs[i], doc, mut hints)
+            if be.options.parameter_hints { lsp_argument_hints(be, read.defs[row], be.defs[i], doc, mut hints) }
             lsp_member_hints(mut cs, mut cache, read.defs[row], be.defs[i], mut types, doc, be.encoding, mut hints)
         }
         hints.sort_by(|a: blood.lsp.InlayHint, b: blood.lsp.InlayHint| -> Ordering {
@@ -192,5 +198,6 @@ priv fn lsp_hints_in_range(be: LspBackend, uri: str, version: i64, range: blood.
     let lo = lsp_hint_lower_bound(items.view_of(), range.start)
     let hi = lsp_hint_lower_bound(items.view_of(), range.end)
     if lo >= hi { return [] }
-    items.slice(lo, hi)
+    if be.options.type_hints { return items.slice(lo, hi) }
+    [items[i].clone() for i in lo..hi if items[i].kind != 1 || items[i].padding_left == .Some(true)]
 }

@@ -79,7 +79,37 @@
           "type": "boolean",
           "scope": "resource",
           "default": false,
-          "description": "Show what a function may change beside its declaration, and what its result may borrow when the signature does not say. Limit 48 declarations per request."
+          "description": "Show possible mutations and returned borrows beside function declarations."
+        },
+        "bloodAnalyzer.callHints": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": false,
+          "description": "Show which arguments a call may change or borrow."
+        },
+        "bloodAnalyzer.referenceLens": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": false,
+          "description": "Show clickable reference counts above declarations."
+        },
+        "bloodAnalyzer.typeHints": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": true,
+          "description": "Show inferred types for local bindings and typed holes."
+        },
+        "bloodAnalyzer.parameterHints": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": true,
+          "description": "Show parameter names beside arguments."
+        },
+        "bloodAnalyzer.callSnippets": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": true,
+          "description": "Complete calls with argument placeholders, including mut and move."
         }
       }
     },

@@ -152,7 +152,7 @@ priv fn lsp_actual_place(d: K2Def, base: u64, id: u64, text: str) -> str {
 priv fn lsp_call_access(
     be: LspBackend, mut cs: blood.query.QuerySession, read: K2Read, doc: blood.lsp.OpenDoc,
     row: u64, item: LspDefInfo, mut facts: Map<u64, Option<LspAccess>>,
-    mut calls: Map<(u64, u32), str>,
+    mut calls: Map<(u64, u32), str>, mut used: Set<u32>, mut hints: Vec<blood.lsp.InlayHint>,
 ) needs { std.sys.Fs } {
     let d = read.defs[row]
     for occ in item.uses {
@@ -170,7 +170,48 @@ priv fn lsp_call_access(
         let .Some(.Some(access)) = facts.get_view(target) else { continue }
         if access.changes.is_empty() && access.borrows.is_empty() && access.host.is_empty() && !access.may_interrupt { continue }
         let places = [lsp_actual_place(d, item.span.lo, a.value.id, doc.text) for a in args]
+        if be.options.call_hints && expr.to_u64() < d.spans.len() {
+            let call = d.spans[expr.to_u64()]
+            let end = item.span.lo + call.rel_lo.to_u64() + call.len.to_u64()
+            lsp_push_access_hint(doc, be.encoding, end, lsp_access_hint(access, places, ""), mut used, mut hints)
+        }
         let note = lsp_access_note(access, places)
         if note != "" { calls.insert((item.def_index, expr), note) }
     }
+}
+
+/// Only add information the signature did not already give. A borrow
+/// through a field can be narrower than the written `from` clause.
+priv fn lsp_access_hint(access: LspAccess, names: Vec<str>, sig: str) -> str {
+    let changes = lsp_access_list(access.changes, names)
+    let borrows = lsp_access_list(access.borrows, names)
+    let parts: Vec<str> = []
+    if changes != "" { parts.push("may change ${changes.replace("`", "")}") }
+    if borrows != "" {
+        let declared = Set.new<str>()
+        if (try sig.find(" from {")) is .Ok(at) {
+            let start = at + " from {".len()
+            if (try sig.find_from("}", start)) is .Ok(end) {
+                for name in sig[start..end].clone().split(",") { let _ = declared.insert(name.trim()) }
+            }
+        }
+        let plain = borrows.replace("`", "")
+        if plain.split(", ").any(|path| !declared.contains_str(path)) { parts.push("may borrow $plain") }
+    }
+    std.text.join(parts, " · ")
+}
+
+/// Place the annotation at the end of the line containing the name or
+/// call. One per line, with a complete tooltip for long path lists.
+priv fn lsp_push_access_hint(
+    doc: blood.lsp.OpenDoc, enc: blood.lsp.PositionEncoding, at: u64, text: str,
+    mut used: Set<u32>, mut hints: Vec<blood.lsp.InlayHint>,
+) {
+    if text == "" || at > doc.text.len() { return }
+    let line = doc.index.offset_to_position(doc.text, at, enc).line
+    if !used.insert(line) { return }
+    let end = doc.index.line_end(doc.text, line.to_u64())
+    let position = doc.index.offset_to_position(doc.text, end, enc)
+    let label = if text.len() <= 85 { text.clone() } else { "${text[0..text.floor_char_boundary(82)]}…" }
+    hints.push(blood.lsp.InlayHint { position, label, padding_left: .Some(true), tooltip: .Some(text.clone()) })
 }

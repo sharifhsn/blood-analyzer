@@ -715,6 +715,10 @@ priv fn lsp_backend_handle(
     move action: blood.lsp.LspAction,
 ) -> blood.lsp.LspReply needs { std.os.Libc, std.sys.Fs, std.sys.Process } {
     match move action {
+        .Configure(options) => {
+            be.options = options
+            .None
+        }
         .Initialize { root_uri, root_path, encoding } => {
             lsp_handle_initialize(mut be, root_uri, root_path, encoding)
             .None

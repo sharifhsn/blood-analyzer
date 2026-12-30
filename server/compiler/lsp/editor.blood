@@ -143,6 +143,7 @@ priv struct OutgoingCall {
 }
 
 pub enum EditorQuery {
+    Lenses
     Signature { position: Position }
     Highlights { position: Position }
     TypeDefinition { position: Position }
@@ -159,6 +160,7 @@ pub enum EditorQuery {
 }
 
 pub enum EditorResult {
+    Lenses(Vec<CodeLens>)
     Signature(Option<SignatureHelp>)
     Highlights(Vec<DocumentHighlight>)
     Locations(Vec<Location>)
@@ -176,6 +178,7 @@ pub enum EditorResult {
 
 priv fn editor_reply(move id: RpcId, move result: EditorResult) -> RpcResponse {
     match move result {
+        .Lenses(items) => rpc_ok(id, std.json.encode<Vec<CodeLens>>(items))
         .Signature(.Some(help)) => rpc_ok(id, std.json.encode<SignatureHelp>(help))
         .Highlights(items) => rpc_ok(id, std.json.encode<Vec<DocumentHighlight>>(items))
         .Locations(items) => rpc_ok(id, std.json.encode<Vec<Location>>(items))
@@ -216,7 +219,10 @@ test "Fix All answers to its own kind and the kinds above it" {
 }
 
 priv fn editor_request(mut s: Server, move id: RpcId, method: str, raw: str) -> Vec<LspEvent> {
-    let (uri, query) = if method == "textDocument/semanticTokens/full" {
+    let (uri, query) = if method == "textDocument/codeLens" {
+        let p = std.json.decode<DocumentSymbolParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid code lens request")
+        (p.text_document.uri, EditorQuery.Lenses)
+    } else if method == "textDocument/semanticTokens/full" {
         let p = std.json.decode<DocumentSymbolParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid semantic token request")
         (p.text_document.uri, EditorQuery.Tokens { range: .None })
     } else if method == "textDocument/semanticTokens/range" {

@@ -40,6 +40,35 @@ function projectFor(uri) {
   return pkg || folder.uri.fsPath
 }
 
+function preferences(uri) {
+  const config = vscode.workspace.getConfiguration('bloodAnalyzer',uri)
+  return {
+    functionHints:config.get('functionHints',false),
+    callHints:config.get('callHints',false),
+    referenceLens:config.get('referenceLens',false),
+    typeHints:config.get('typeHints',true),
+    parameterHints:config.get('parameterHints',true),
+    callSnippets:config.get('callSnippets',true)
+  }
+}
+
+// Keep command arguments small. Ask for locations only when the user
+// opens the lens, and reject results if its document has changed.
+async function showReferences(target) {
+  if (!target || typeof target.uri !== 'string' || !target.position) return
+  const doc = vscode.workspace.textDocuments.find(d => d.uri.toString() === target.uri &&
+    d.languageId === 'blood' && d.version === target.version)
+  if (!doc) return
+  const {line,character} = target.position
+  if (!Number.isInteger(line) || !Number.isInteger(character) || line < 0 || character < 0 ||
+      line >= doc.lineCount || character > doc.lineAt(line).text.length) return
+  const position = new vscode.Position(line,character)
+  const refs = await vscode.commands.executeCommand('vscode.executeReferenceProvider',doc.uri,position)
+  if (doc.isClosed || doc.version !== target.version || !refs?.length) return
+  const uses = refs.filter(r => r.uri.toString() !== target.uri || !r.range.contains(position))
+  if (uses.length) await vscode.commands.executeCommand('editor.action.showReferences',doc.uri,position,uses)
+}
+
 async function start(doc) {
   if (doc.languageId !== 'blood' || doc.uri.scheme !== 'file') return
   const cwd = projectFor(doc.uri)
@@ -55,6 +84,7 @@ async function start(doc) {
       {command, args:['lsp'], options:{cwd, env:environment(command)}},
       {
         workspaceFolder:folder,
+        initializationOptions:{bloodAnalyzer:preferences(doc.uri)},
         documentSelector:[{scheme:'file', language:'blood', pattern:{baseUri:folder.uri.toString(),pattern:'**/*.blood'}}],
         diagnosticCollectionName:'blood-analyzer',
         initializationFailedHandler:()=>false
@@ -66,7 +96,10 @@ async function start(doc) {
       vscode.window.showWarningMessage(
         'Blood Analyzer features are unavailable in '+folder.name+'. Check the project toolchain pin and update Blood Analyzer.')
     }
-    if (clients.get(cwd) === state) state.hints = require('./footprints.cjs').register(state.client,folder)
+    // Older installations supply function hints by hovering visible declarations.
+    if (clients.get(cwd) === state && !caps?.experimental?.bloodAnalyzerHints) {
+      state.hints = require('./footprints.cjs').register(state.client,folder)
+    }
   } catch (e) {
     if (clients.get(cwd) !== state) return
     clients.delete(cwd)
@@ -99,6 +132,7 @@ exports.activate = async ctx => {
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(restart),
     register('restart',restart),
+    register('showReferences',showReferences),
     register('inspect',()=>vscode.commands.executeCommand('editor.action.showHover')),
     register('status',()=>{
       const lines = [...clients].map(([cwd,s]) =>

@@ -58,10 +58,11 @@ class Client:
             if d.get('method')=='textDocument/publishDiagnostics':
                 self.out.append(d['params'])
 
-    def start(self, source, capabilities=None):
+    def start(self, source, capabilities=None, options=None):
         self.doc={'uri':(self.root/'main.blood').as_uri()}
         init=self.ask('initialize',dict(processId=os.getpid(),rootUri=self.root.as_uri(),
-            workspaceFolders=[dict(uri=self.root.as_uri(),name='demo')],capabilities=capabilities or {}))
+            workspaceFolders=[dict(uri=self.root.as_uri(),name='demo')],capabilities=capabilities or {},
+            **({'initializationOptions':options} if options is not None else {})))
         self.cap=init['capabilities']
         self.send('initialized',{})
         self.version=1

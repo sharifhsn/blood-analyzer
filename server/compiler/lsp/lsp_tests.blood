@@ -51,7 +51,7 @@ priv fn encode_frame_str(body: str) -> str {
 /// Deterministic no-op backend reply returning empty diagnostics and empty/null query results.
 priv fn null_reply(move action: LspAction) -> LspReply {
     match move action {
-        .Initialize | .DidClose => .None,
+        .Initialize | .Configure | .DidClose => .None,
         .DidOpen { doc } | .DidChange { doc } => .Diagnostics {
             batch: [PublishDiagnosticsParams {
                 uri: doc.uri,
@@ -107,6 +107,7 @@ fn RecordingHost.diag_reply(host: RecordingHost, move uri: str, version: Option<
 
 fn RecordingHost.handle(mut host: RecordingHost, move action: LspAction) -> LspReply {
     match move action {
+        LspAction.Configure => LspReply.None,
         LspAction.Initialize { root_uri, encoding, .. } => {
             host.init_calls += 1u64
             host.last_root_uri = match root_uri {

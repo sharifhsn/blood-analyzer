@@ -1,0 +1,40 @@
+/// Reference counts are a projection of the same occurrences as Find
+/// References. Only opt-in clients that implement the command receive them.
+namespace blood.drive
+
+priv fn lsp_reference_lenses(be: LspBackend, doc: blood.lsp.OpenDoc) -> Vec<blood.lsp.CodeLens> needs { std.sys.Fs } {
+    if !be.options.reference_lens || !be.current_index || !be.recovery.errors.is_empty() { return [] }
+    let rel = lsp_rel_path(be.cfg.root, doc.uri) ?? return []
+    let rows = be.defs_by_path.get_view_str(rel) ?? return []
+    let counts = Map.new<u64, u64>()
+    for d in be.defs {
+        // Within a source expression a resolved site can be indexed by
+        // multiple paths, for instance as a type and a constructor.
+        let seen = Set.new<(u64, u64)>()
+        for occ in d.uses {
+            if occ.declaration || occ.symbol.local is .Some { continue }
+            let row = occ.symbol.row
+            if be.defs[row].path != rel || !seen.insert((row, occ.span.lo)) { continue }
+            let count = counts.get_cloned(row) ?? 0
+            counts.insert(row, count + 1)
+        }
+    }
+    let out: Vec<blood.lsp.CodeLens> = []
+    for row in rows.view_of() {
+        let count = counts.get_cloned(row) ?? continue
+        let d = be.defs[row]
+        if !d.has_span || d.is_upstream_std || d.tag == "impl" || d.tag == "test" { continue }
+        if !d.uses.any(|o| o.declaration && o.symbol.local is .None && o.symbol.row == row) { continue }
+        let range = d.selection_span.to_range(doc.index, doc.text, be.encoding)
+        if range.start.line != range.end.line { continue }
+        let arg = blood.lsp.LensTarget { uri: doc.uri.clone(), version: doc.version, position: range.start }
+        let title = if count == 1 { "1 reference" } else { "$count references" }
+        out.push(blood.lsp.CodeLens {
+            range, command: blood.lsp.LensCommand {
+                title, command: "bloodAnalyzer.showReferences", arguments: [arg],
+            },
+        })
+    }
+    out.sort_by(|a: blood.lsp.CodeLens, b: blood.lsp.CodeLens| -> Ordering { blood.lsp.compare_ranges(a.range, b.range) })
+    out
+}

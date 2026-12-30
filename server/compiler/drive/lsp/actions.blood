@@ -160,6 +160,7 @@ priv fn lsp_editor_query(
     if version != doc.version { return .Empty }
     let enc = be.encoding
     match move query {
+        .Lenses => .Lenses(lsp_reference_lenses(be, doc))
         .Signature { position } => {
             let off = doc.index.position_to_offset(doc.text, position, enc)
             .Signature(lsp_signature_help(mut be, doc, off))

@@ -21,6 +21,7 @@ priv const MAX_IN_FLIGHT: u64 = 1_024u64
 /// similarly clear `uri` once after applying the `DidClose` reply (or return an empty unversioned
 /// `LspReply.Diagnostics` entry for `uri`).
 pub enum LspAction {
+    Configure(AnalyzerOptions),
     Initialize { root_uri: Option<str>, root_path: Option<str>, encoding: PositionEncoding },
     DidOpen { doc: OpenDoc },
     DidChange { doc: OpenDoc },
@@ -279,10 +280,11 @@ fn handle_initialize(mut s: Server, move id: RpcId, params_json: str) -> Vec<Lsp
         _ => first_non_empty_folder_uri(params.workspace_folders),
     }
     // A missing or unknown optional client capability must not fail initialize.
-    s.snippets = (try {
+    let options = analyzer_options(body)
+    s.snippets = options.call_snippets && ((try {
         std.json.Cursor.new(body).field("capabilities")?.field("textDocument")?
             .field("completion")?.field("completionItem")?.field("snippetSupport")?.as_bool()?
-    }).ok() ?? false
+    }).ok() ?? false)
     s.related_information = (try {
         std.json.Cursor.new(body).field("capabilities")?.field("textDocument")?
             .field("publishDiagnostics")?.field("relatedInformation")?.as_bool()?
@@ -295,14 +297,19 @@ fn handle_initialize(mut s: Server, move id: RpcId, params_json: str) -> Vec<Lsp
     } else {
         .Some(s.server_version.clone())
     }
+    let capabilities = default_capabilities(enc)
+    capabilities.experimental = .Some(AnalyzerCapabilities {})
+    if options.reference_lens { capabilities.code_lens_provider = .Some(LensOptions {}) }
     let res: InitializeResult = InitializeResult {
-        capabilities: default_capabilities(enc),
+        capabilities: move capabilities,
         server_info: Option.Some(ServerInfo { name: s.server_name.clone(), version: info_ver }),
     }
-    [
-        LspEvent.Action { action: LspAction.Initialize { root_uri: effective_root_uri, root_path: params.root_path, encoding: enc } },
-        LspEvent.Send { frame: encode_rpc_response(rpc_ok(id, std.json.encode<InitializeResult>(res))) },
+    let events: Vec<LspEvent> = [
+        .Action { action: .Initialize { root_uri: effective_root_uri, root_path: params.root_path, encoding: enc } },
     ]
+    if options != (AnalyzerOptions {}) { events.push(.Action { action: .Configure(options) }) }
+    events.push(.Send { frame: encode_rpc_response(rpc_ok(id, std.json.encode<InitializeResult>(res))) })
+    events
 }
 
 priv fn record_in_flight(
@@ -373,7 +380,7 @@ fn handle_request(mut s: Server, move id: RpcId, method: str, params_json: str) 
             },
         }
     }
-    if method == "textDocument/signatureHelp" || method == "textDocument/documentHighlight" ||
+    if method == "textDocument/codeLens" || method == "textDocument/signatureHelp" || method == "textDocument/documentHighlight" ||
         method == "textDocument/typeDefinition" || method == "textDocument/implementation" ||
         method == "textDocument/selectionRange" || method == "textDocument/prepareCallHierarchy" || method == "callHierarchy/incomingCalls" || method == "callHierarchy/outgoingCalls" ||
         method == "textDocument/prepareRename" || method == "textDocument/rename" ||

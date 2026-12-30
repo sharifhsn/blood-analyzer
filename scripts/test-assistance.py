@@ -41,7 +41,7 @@ CLEAN = HEAD + "count" + END
 
 
 class Workspace:
-    def __init__(self, client, encoding, snippets=False):
+    def __init__(self, client, encoding, snippets=False, options=None):
         self.c = client
         self.codec = 'utf-8' if encoding == 'utf-8' else 'utf-16-le'
         self.unit = 1 if encoding == 'utf-8' else 2
@@ -50,7 +50,7 @@ class Workspace:
                 'textDocument': {'publishDiagnostics': {'relatedInformation': True}}}
         if snippets:
             caps['textDocument']['completion'] = {'completionItem': {'snippetSupport': True}}
-        self.c.start(CLEAN, caps)
+        self.c.start(CLEAN, caps, options)
         assert self.c.cap['positionEncoding'] == encoding
 
     def pos(self, at):
@@ -331,6 +331,47 @@ pub fn early() {}
     print('ok outline, nested fields, ranked workspace search and large result lists')
 
 
+def preferences(ws):
+    assert ws.c.cap['experimental']['bloodAnalyzerHints']
+    assert 'codeLensProvider' in ws.c.cap
+    text = """namespace demo
+pub struct Gauge { pub value: u64 }
+pub fn raise(mut gauge: Gauge, amount: u64) {
+    gauge.value += amount
+}
+pub fn tick(mut current: Gauge) {
+    let next = 1u64
+    raise(mut current, 3)
+    raise(mut current, next)
+}
+"""
+    ws.change(text)
+    assert not ws.errors(), ws.errors()
+    def lenses():
+        return ws.c.ask('textDocument/codeLens', {'textDocument': ws.c.doc})
+    items = lenses()
+    lens, = [l for l in items if l['range']['start']['line'] == 2]
+    assert lens['command']['title'] == '2 references', items
+    assert lens['command']['command'] == 'bloodAnalyzer.showReferences'
+    assert lens['command']['arguments'] == [dict(uri=ws.c.doc['uri'], version=ws.c.version,
+                                                position=ws.pos(text.index('raise(')))]
+    hints = ws.hints()
+    assert [i['label'] for i in hints] == [
+        'may change gauge.value', 'may change current.value',
+        'may change current.value', 'may change current.value'], hints
+    assert [i['position']['line'] for i in hints] == [2, 5, 7, 8], hints
+    assert all(i['paddingLeft'] and i['tooltip'] for i in hints)
+    ws.change(text.replace('    raise(mut current, 3)\n',''))
+    assert next(l for l in lenses() if l['range']['start']['line'] == 2)['command']['title'] == '1 reference'
+    item = ws.complete('set_wi|')['set_width']
+    assert item['textEdit']['newText'] == 'set_width' and 'insertTextFormat' not in item
+    print('ok configurable hints, snippets and reference counts')
+
+
+OPTIONS = dict(bloodAnalyzer=dict(functionHints=True, callHints=True, typeHints=False,
+                                  parameterHints=False, referenceLens=True, callSnippets=False))
+
+
 def snapshot(root):
     return {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file()}
 
@@ -344,6 +385,7 @@ def run(server, encoding):
         with Client(server, root) as c:
             ws = Workspace(c, encoding)
             assert not ws.errors(), ws.errors()
+            assert "codeLensProvider" not in c.cap
             ranking(ws)
             holes(ws)
             inferred(ws)
@@ -352,6 +394,8 @@ def run(server, encoding):
             symbols(ws)
         with Client(server, root) as c:
             snippets(Workspace(c, encoding, snippets=True))
+        with Client(server, root) as c:
+            preferences(Workspace(c, encoding, snippets=True, options=OPTIONS))
         assert snapshot(root) == before
         print('ok', encoding, 'unchanged workspace')
 
