@@ -498,7 +498,7 @@ priv fn lsp_visible_bindings(mut be: LspBackend, doc: blood.lsp.OpenDoc, tree: b
 }
 
 /// Names in scope at `offset`, with their types and declarations.
-priv fn lsp_scope_at(mut be: LspBackend, doc: blood.lsp.OpenDoc, tree: blood.Surface, ns: str, offset: u64) -> LspBindings needs { std.sys.Fs } {
+priv fn lsp_scope_at(mut be: LspBackend, doc: blood.lsp.OpenDoc, tree: blood.Surface, ns: str, offset: u64, declarations: bool = false) -> LspBindings needs { std.sys.Fs } {
     let b = LspBindings { ns: ns.clone() }
     for item in tree.items {
         if item.kind is .Fn { params, body, .. } && lsp_inside(tree, body, offset) {
@@ -523,7 +523,9 @@ priv fn lsp_scope_at(mut be: LspBackend, doc: blood.lsp.OpenDoc, tree: blood.Sur
     while n > 0 {
         n -= 1
         match tree.exprs[n].kind {
-            .Let { name, ty, value, body } => if lsp_inside(tree, body, offset) {
+            .Let { name, ty, value, body } => if lsp_inside(tree, body, offset) ||
+                (declarations && ty is .None && tree.exprs[n].span.lo.to_u64() <= offset &&
+                    offset < tree.exprs[value.index()].span.lo.to_u64() && tree.exprs[value.index()].span.lo.to_u64() <= doc.text.len()) {
                 let detail = if ty is .Some(_) { "" } else { lsp_value_type(mut be, tree, ns, b.names, value, 0) }
                 let span = blood.TextSpan { lo: tree.exprs[n].span.lo, hi: tree.exprs[value.index()].span.lo }
                 b.bind(tree, name, span, ty, detail)
@@ -531,7 +533,14 @@ priv fn lsp_scope_at(mut be: LspBackend, doc: blood.lsp.OpenDoc, tree: blood.Sur
             .Closure { params, body, .. } => if lsp_inside(tree, body, offset) {
                 for p in params { b.bind(tree, p.name, p.span, p.ty, "") }
             }
-            .For { pat, ty, body, .. } | .LetPat { pat, ty, body, .. } => if lsp_inside(tree, body, offset) {
+            .For { pat, ty, body, start, end, .. } => {
+                let span = tree.pats[pat.index()].span
+                if lsp_inside(tree, body, offset) || (declarations && span.lo.to_u64() <= offset && offset < span.hi.to_u64()) {
+                    let detail = if ty is .None && end is .Some(limit) { lsp_range_type(mut be, tree, b, start, limit) } else { "" }
+                    lsp_bind_pattern(tree, pat, ty, mut b, mut be, detail)
+                }
+            }
+            .LetPat { pat, ty, body, .. } => if lsp_inside(tree, body, offset) {
                 lsp_bind_pattern(tree, pat, ty, mut b, mut be, "")
             }
             .If { cond, then_branch: body, .. } | .While { cond, body } => if lsp_inside(tree, body, offset) {
@@ -546,9 +555,12 @@ priv fn lsp_scope_at(mut be: LspBackend, doc: blood.lsp.OpenDoc, tree: blood.Sur
                     lsp_bind_pattern(tree, arm.pat, ty, mut b, mut be, "")
                 }
             }
-            .Comprehension { pat, ty, item, filter, .. } => {
-                if lsp_inside(tree, item, offset) || (filter is .Some(g) && lsp_inside(tree, g, offset)) {
-                    lsp_bind_pattern(tree, pat, ty, mut b, mut be, "")
+            .Comprehension { pat, ty, item, filter, source, end, .. } => {
+                let span = tree.pats[pat.index()].span
+                if lsp_inside(tree, item, offset) || (filter is .Some(g) && lsp_inside(tree, g, offset)) ||
+                    (declarations && span.lo.to_u64() <= offset && offset < span.hi.to_u64()) {
+                    let detail = if ty is .None && end is .Some(limit) { lsp_range_type(mut be, tree, b, source, limit) } else { "" }
+                    lsp_bind_pattern(tree, pat, ty, mut b, mut be, detail)
                 }
             }
             _ => ()

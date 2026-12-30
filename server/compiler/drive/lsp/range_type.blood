@@ -1,0 +1,48 @@
+/// Range inference for source-only clients. A bare integer can adopt the
+/// other bound's type. An unresolved bound must not default to an index.
+namespace blood.drive
+
+priv enum LspBound {
+    Bare
+    Integer(std.meta.Scalar)
+    Unknown
+}
+
+priv fn lsp_bound(
+    mut be: LspBackend, tree: blood.Surface, b: LspBindings, id: blood.SurfaceExprId,
+) -> LspBound needs { std.sys.Fs } {
+    let expr = tree.exprs[id.index()]
+    let kind = if expr.kind is .Lit { spelling } {
+        let lit = blood.resolve.literal(spelling, expr.span) ?? return .Unknown
+        if lit is .Int { return .Bare }
+        let (scalar, _) = blood.check.lit_scalar(lit) ?? return .Unknown
+        scalar
+    } else {
+        let label = lsp_value_type(mut be, tree, b.ns, b.names, id, 0)
+        blood.codec.scalar_spelled(label) ?? return .Unknown
+    }
+    if blood.check.sig_type_scalar(kind) is .Int { .Integer(kind) } else { .Unknown }
+}
+
+priv fn lsp_range_type(
+    mut be: LspBackend, tree: blood.Surface, b: LspBindings,
+    start: blood.SurfaceExprId, limit: blood.SurfaceExprId,
+) -> str needs { std.sys.Fs } {
+    // The parser wraps the upper limit of `..=` with a zero-width callee.
+    let end = limit
+    if tree.exprs[limit.index()].kind is .Call { callee, args, .. } && args.len() == 1 {
+        let head = tree.exprs[callee.index()]
+        if head.span.lo == head.span.hi && head.kind is .Field { name: "inclusive_bound", .. } {
+            end = args[0].value
+        }
+    }
+    let lo = lsp_bound(mut be, tree, b, start)
+    let hi = lsp_bound(mut be, tree, b, end)
+    let scalar = match (lo, hi) {
+        (.Bare, .Bare) => blood.codec.scalar_of_ty(blood.idx_int()) ?? return ""
+        (.Integer(k), .Bare) | (.Bare, .Integer(k)) => k
+        (.Integer(a), .Integer(c)) if a == c => a
+        _ => return ""
+    }
+    blood.codec.scalar_row(scalar).spell.clone()
+}

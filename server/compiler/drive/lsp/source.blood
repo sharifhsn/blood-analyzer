@@ -183,7 +183,7 @@ priv fn lsp_source_resolve(
             }
         }
     }
-    let scope = provide { std.sys.MemFs } { lsp_scope_at(mut be, doc, tree, ns, start) }
+    let scope = provide { std.sys.MemFs } { lsp_scope_at(mut be, doc, tree, ns, start, true) }
     if !dotted && lsp_label_head(whole, text, word, blood.lsp.ByteSpan.new(start, end)) is .Some((path, at)) {
         // `size:` in a literal or pattern names the field, even beside a local called `size`.
         if blood.pat_bare_name(defs_last_segment(path)) && path.contains(".") {

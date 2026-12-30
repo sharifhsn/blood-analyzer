@@ -7360,3 +7360,25 @@ test "lsp_backend: rootless initialize serves files outside cwd and explicit roo
         }
     }
 }
+
+test "lsp source: range declarations and uses follow typed bounds and shadowing" {
+    let src = "fn draw(width: u32) { for column in 0..15 { let away = if column < 7 { 7 - column } else { column - 7 }; for column in 0..=width { use(column) }; end(column, away) } }"
+    let outer = lt_find_byte(src, "column in 0..15")
+    let inner = lt_find_byte(src, "column in 0..=")
+    for at in [outer, lt_find_byte(src, "column <"), lt_find_byte(src, "end(column") + 4] {
+        let info = lsp_source_find(src, at) ?? { assert false; return }
+        assert info.signature == "column: u64" && info.def_start == outer
+    }
+    for at in [inner, lt_find_byte(src, "use(column") + 4] {
+        let info = lsp_source_find(src, at) ?? { assert false; return }
+        assert info.signature == "column: u32" && info.def_start == inner
+    }
+    for at in [lt_find_byte(src, "away ="), lt_find_byte(src, "away)")] {
+        let info = lsp_source_find(src, at) ?? { assert false; return }
+        assert info.signature == "away: u64"
+    }
+    let list = "fn cells() -> Vec<u16> { [cell for cell in 0..10u16] }"
+    assert lsp_source_info(list, lt_find_byte(list, "[cell") + 1).contains("cell: u16")
+    let unknown = "fn draw() { for cell in 0..missing { draw(cell) } }"
+    assert !lsp_source_info(unknown, lt_find_byte(unknown, "cell)")).contains("cell: u64")
+}
