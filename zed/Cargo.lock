@@ -40,7 +40,7 @@ checksum = "3b5a669bcc736fea33ebf6dd91582933f8a3a409fec6b08e0a36d401736a86a6"
 
 [[package]]
 name = "blood_analyzer"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "zed_extension_api",
 ]

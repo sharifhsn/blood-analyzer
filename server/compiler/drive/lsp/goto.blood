@@ -4,7 +4,7 @@ namespace blood.drive;
 /// The project types named in a written type: `Map<str, Panel>` leads to `Panel`.
 priv fn lsp_type_locations(be: LspBackend, ns: str, written: str) -> Vec<blood.lsp.Location> needs { std.sys.Fs } {
     let out: Vec<blood.lsp.Location> = []
-    let cache: Map<str, (str, blood.lsp.LineIndex)> = Map.new()
+    let cache: Map<str, Option<(str, blood.lsp.LineIndex)>> = Map.new()
     let live_maps: Map<str, blood.lsp.LiveSpanMap> = Map.new()
     let seen = Set.new<u64>()
     let at = 0u64
@@ -14,7 +14,7 @@ priv fn lsp_type_locations(be: LspBackend, ns: str, written: str) -> Vec<blood.l
         if at == start { at += 1; continue }
         let row = lsp_named_type(be, ns, written[start..at].clone()) ?? continue
         if !seen.insert(row) { continue }
-        if lsp_def_location(be, be.defs[row], mut cache, mut live_maps) is .Some(loc) { out.push(loc) }
+        if lsp_def_location(be, be.uri_by_rel, be.defs[row], mut cache, mut live_maps) is .Some(loc) { out.push(loc) }
     }
     out
 }
@@ -101,7 +101,7 @@ priv fn lsp_implementations(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64
     if method != "" && of.tag != "trait" { return [] }
     if of.tag != "trait" && of.tag != "struct" && of.tag != "enum" { return [] }
     let out: Vec<blood.lsp.Location> = []
-    let cache: Map<str, (str, blood.lsp.LineIndex)> = Map.new()
+    let cache: Map<str, Option<(str, blood.lsp.LineIndex)>> = Map.new()
     let live_maps: Map<str, blood.lsp.LiveSpanMap> = Map.new()
     for d in be.defs {
         if d.tag != "impl" || d.is_upstream_std || !d.has_span { continue }
@@ -113,7 +113,7 @@ priv fn lsp_implementations(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64
         let place = d.clone()
         // A default method that the impl does not write has nothing to go to.
         if method != "" { place.selection_span = (lsp_field_named(be, d.def_index, method) ?? continue).name_span }
-        if lsp_def_location(be, place, mut cache, mut live_maps) is .Some(loc) { out.push(loc) }
+        if lsp_def_location(be, be.uri_by_rel, place, mut cache, mut live_maps) is .Some(loc) { out.push(loc) }
     }
     out
 }

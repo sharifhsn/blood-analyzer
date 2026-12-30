@@ -65,7 +65,7 @@ priv fn lsp_rename(
 
     let trial = lsp_trial_backend(be)
     defer lsp_backend_close(mut trial)
-    let cache = Map.new<str, (str, blood.lsp.LineIndex)>()
+    let cache = Map.new<str, Option<(str, blood.lsp.LineIndex)>>()
     let checks: Vec<(str, u64)> = []
     for path in groups.keys_view() {
         let uri = lsp_uri_for_rel(be, be.uri_by_rel, path) ?? return .Refused("Missing source URI.")

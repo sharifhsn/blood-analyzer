@@ -51,7 +51,7 @@ priv fn lsp_convention_edits(text: str, arg: blood.lsp.ByteSpan, message: str) -
 
 /// Add the field a struct literal leaves out, with a typed hole for its value.
 priv fn lsp_field_edit(text: str, literal: blood.lsp.ByteSpan, message: str) -> Option<(str, blood.lsp.ByteSpan, str)> {
-    let tag = "missing_struct_field: "
+    let tag = "missing_struct_field: missing field `"
     let lo = (message.find(tag) ?? return .None) + tag.len()
     let hi = lo
     while hi < message.len() && lsp_is_ident_byte(message.byte(hi)) { hi += 1 }

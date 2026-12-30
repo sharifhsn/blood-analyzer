@@ -527,6 +527,40 @@ def watched(ws):
         path.unlink(missing_ok=True)
 
 
+def library(ws):
+    text = """namespace demo
+pub fn first(xs: Vec<str>) -> Option<view str> from { xs } {
+    xs.get_view(0)
+}
+pub fn write(msg: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(msg)?
+}
+pub fn words(msg: str) -> Vec<str> { std.text.split(msg, " ") }
+"""
+    ws.change(text)
+    assert not ws.errors(), ws.errors()
+    def browse(uri):
+        return ws.c.ask('blood/standardLibrary', dict(textDocument=dict(uri=uri)))
+    assert browse(ws.c.doc['uri']) is None
+    assert browse('blood-std:/unknown/entry.blood') is None
+    for name in ['get_view', 'Vec', 'Option', 'write_out', 'split']:
+        answer = ws.query('definition', text.index(name)+1)
+        assert answer and answer['uri'].startswith('blood-std:/'), (name, answer)
+        source = browse(answer['uri'])
+        assert source and name in source, (name,source)
+        r = answer['range']
+        saved = ws.text
+        ws.text = source
+        token = source[ws.offset(r['start']):ws.offset(r['end'])]
+        ws.text = saved
+        assert token == name, (name,token)
+        assert browse(answer['uri']) == source
+        print('ok library', name, answer['uri'][-35:], r['start'])
+    ws.change('namespace demo\npub struct Vec { pub count: u64 }\npub fn read(xs: Vec) -> u64 { xs.count }\n')
+    assert ws.query('definition', ws.text.rindex('Vec'))['uri'] == ws.c.doc['uri']
+    print('ok local name shadows prelude')
+
+
 def snapshot(root):
     return {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file()}
 
@@ -555,6 +589,8 @@ def run(server, encoding):
             snippets(Workspace(c, encoding, snippets=True))
         with Client(server, root) as c:
             preferences(Workspace(c, encoding, snippets=True, options=OPTIONS))
+        with Client(server, root) as c:
+            library(Workspace(c, encoding, options=dict(bloodAnalyzer=dict(standardLibrary=True))))
         assert snapshot(root) == before
         print('ok', encoding, 'unchanged workspace')
 

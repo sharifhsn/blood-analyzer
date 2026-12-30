@@ -36,7 +36,7 @@ priv fn lsp_notice(fault: blood.drive_core.Fault, context: Option<blood.diag.Dia
 /// Pick the innermost call covering the error, never a similar spelling.
 priv fn lsp_callee_location(
     be: LspBackend, read: K2Read, member: blood_core.DefId, span: blood.lsp.ByteSpan,
-    mut cache: Map<str, (str, blood.lsp.LineIndex)>, mut maps: Map<str, blood.lsp.LiveSpanMap>,
+    mut cache: Map<str, Option<(str, blood.lsp.LineIndex)>>, mut maps: Map<str, blood.lsp.LiveSpanMap>,
 ) -> Option<blood.lsp.DiagnosticRelatedInformation> needs { std.sys.Fs } {
     let row = read.by_id.get_cloned(member) ?? return .None
     let d = read.defs[row]
@@ -56,13 +56,13 @@ priv fn lsp_callee_location(
     let (_, target) = nearest ?? return .None
     let callee = be.defs[target]
     if callee.is_upstream_std || callee.tag != "fn" || lsp_damaged(be, callee.path, callee.span.lo) { return .None }
-    let location = lsp_def_location(be, callee, mut cache, mut maps) ?? return .None
+    let location = lsp_def_location(be, be.uri_by_rel, callee, mut cache, mut maps) ?? return .None
     .Some(blood.lsp.DiagnosticRelatedInformation { location, message: "Declaration of ${callee.display}" })
 }
 
 priv fn lsp_link_diagnostic(
     be: LspBackend, read: K2Read, member: blood_core.DefId, uri: str, notice: LspNotice,
-    mut diag: blood.lsp.Diagnostic, mut cache: Map<str, (str, blood.lsp.LineIndex)>,
+    mut diag: blood.lsp.Diagnostic, mut cache: Map<str, Option<(str, blood.lsp.LineIndex)>>,
     mut maps: Map<str, blood.lsp.LiveSpanMap>,
 ) needs { std.sys.Fs } {
     let doc = be.open_docs.get_view_str(uri) ?? return

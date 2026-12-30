@@ -53,11 +53,42 @@ def check(server, body, label, detail):
     print(f"ok {body}{label}")
 
 
+def check_rootless(server):
+    # Without a workspace folder, each request must focus its own package,
+    # including Analyzer requests that the stock Blood server doesn't handle.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        with Client(server, root) as client:
+            client.ask("initialize", dict(processId=None, rootUri=None, capabilities={}))
+            client.send("initialized", {})
+            docs = {}
+            for name in ("first", "second"):
+                package = root / name
+                package.mkdir()
+                text = f"namespace demo\npub fn caller() -> u64 {{ {name}() }}\n"
+                fixture(package, text)
+                (package / "peer.blood").write_text(f"namespace demo\npub fn {name}() -> u64 {{ 23 }}\n")
+                docs[name] = {"uri": (package / "main.blood").as_uri()}
+                client.send("textDocument/didOpen", dict(textDocument={
+                    **docs[name], "version": 1, "languageId": "blood", "text": text,
+                }))
+            for name in docs:
+                client.doc = docs[name]
+                items = client.query("completion", 1, 25, context={"triggerKind": 1})
+                labels = {item["label"] for item in (items["items"] if isinstance(items, dict) else items)}
+                assert labels.intersection(docs) == {name}, labels
+            client.doc = docs["first"]
+            refs = client.query("references", 1, 26, context={"includeDeclaration": True})
+            assert {ref["uri"] for ref in refs} == {client.doc["uri"], (root / "first/peer.blood").as_uri()}, refs
+    print("ok rootless completion and references across packages")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", type=Path, default=ROOT / "local/dev/blood")
     args = parser.parse_args()
     signal.alarm(600)
+    check_rootless(args.server)
     failed = 0
     for case in CASES:
         try:

@@ -290,6 +290,6 @@ pub fn recover_source(original: str, refused: Vec<TextSpan>) -> RecoveredSource 
         gaps.push(TextSpan { lo: limit.to_u32(), hi: src.len().to_u32() })
         recovery_blank(mut out, src, limit, src.len())
     }
-    let diags = if errors.is_empty() { errors } else { parse_widen_sites(src, errors).diags }
+    let diags = if errors.is_empty() { errors } else { parse_widen_sites(src, [], move errors).diags }
     RecoveredSource { text: out, gaps, diags, omitted }
 }
