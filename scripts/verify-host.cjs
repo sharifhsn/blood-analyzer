@@ -34,6 +34,16 @@ exports.run=async()=>{
   const items=await vscode.commands.executeCommand('vscode.executeCompletionItemProvider',file,new vscode.Position(7,30))
   assert.ok(items.items.some(i=>i.label==='greet'||i.label.label==='greet'))
   console.log('VERIFIED completion and references')
+  // The extension must be able to open the exact virtual URI the server returned.
+  const stdAt=doc.lineAt(7).text.indexOf('write_out')
+  assert.ok(stdAt>=0)
+  const [location]=await query('Definition',new vscode.Position(7,stdAt+1))
+  const target=location.uri||location.targetUri
+  assert.equal(target.scheme,'blood-std')
+  const lib=await vscode.workspace.openTextDocument(target)
+  assert.equal(lib.languageId,'blood')
+  assert.equal(lib.getText(location.range||location.targetSelectionRange),'write_out')
+  console.log('VERIFIED read-only standard library navigation')
   const original=doc.lineAt(3).text
   const replace=async (value,line=3)=>{
     const e=new vscode.WorkspaceEdit()

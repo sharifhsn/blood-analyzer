@@ -41,7 +41,11 @@ These are possible accesses reported by the compiler. Missing information can al
 
 ## Editor features
 
-- Complete names and members while a statement is unfinished.
+- Complete names and members while a statement is unfinished. Expected types and nearby bindings affect the order. Type `ML` to find `make_label`.
+- Write `$todo` where an expression belongs. Inspect the expected type and get compiler-checked quick fixes for matching local variables.
+- Search for a field by owner and name, such as `Panel width`. Expand structs, traits and variants in the outline. Rename resolved struct fields across files.
+- Follow related diagnostics to an earlier move or a called function. Inspect nested ownership paths on calls.
+- Turn an inferred type into an annotation. Fill missing fields or choose between propagating an error and handling it locally.
 - Jump to definitions, types and implementations. Find references and callers across files, and rename symbols with scope checks.
 - Inspect inferred types, call signatures, declared effects and preconditions.
 - Format a file. It corrects indentation and keeps your line breaks.
@@ -56,7 +60,9 @@ These are possible accesses reported by the compiler. Missing information can al
 code --install-extension sharifhsn.blood-analyzer
 ```
 
-Enable `bloodAnalyzer.functionHints` to see what each function may change beside its declaration. Disable other Blood language servers if you see duplicate results. The extension verifies the server archive’s SHA-256 digest and keeps the compiler in its own storage. [Offline setup and commands](vscode/README.md) · [Download the VSIX](https://github.com/sharifhsn/blood-analyzer/releases/download/v0.4.2/blood-analyzer-0.4.2.vsix)
+Use **Go to Definition** on `Vec` or `get_view` to read the declaration from the server’s own standard library. The extension watches Blood files and lint configuration in your project while preserving unsaved buffers.
+
+Enable `bloodAnalyzer.functionHints` for declarations, `bloodAnalyzer.callHints` for individual calls and `bloodAnalyzer.referenceLens` for clickable reference counts. Disable other Blood language servers if you see duplicate results. The extension verifies the server archive’s SHA-256 digest and keeps the compiler in its own storage. [Offline setup and commands](vscode/README.md) · [Download the VSIX](https://github.com/sharifhsn/blood-analyzer/releases/download/v0.4.2/blood-analyzer-0.4.2.vsix)
 
 <details>
 <summary>VS Code quick fixes and screenshots</summary>

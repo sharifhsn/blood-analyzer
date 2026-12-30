@@ -18,6 +18,23 @@ The compiler can show what a function reads, what it might change and which inpu
 
 **Blood Analyzer: Inspect Function** opens hover at the cursor. **Show Server Status** lists active projects and executable paths. **Restart Server** reloads the current projects. Enable `bloodAnalyzer.functionHints` to show what a function may change beside its declaration, and what its result may borrow when the signature does not say. VS Code’s inlay hint settings control overall visibility.
 
+### Editor assistance
+
+Use **Go to Definition** on a standard library name to open read-only source from the bundled compiler. In a project, try a search such as `Panel width` or expand a variant to see its fields. Edits to other files on disk refresh diagnostics without replacing unsaved text.
+
+Type `$todo` as an expression and inspect the suggested locals. Quick fixes offer up to three replacements that pass a trial check. Other fixes can borrow through `get_view`, remove an unused arena or fill missing fields. Choose **Refactor** on an inferred binding to write its type.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `bloodAnalyzer.typeHints` | On | Show inferred types |
+| `bloodAnalyzer.parameterHints` | On | Label arguments |
+| `bloodAnalyzer.callSnippets` | On | Insert argument placeholders and passing conventions |
+| `bloodAnalyzer.functionHints` | Off | Show possible mutations and borrows beside declarations |
+| `bloodAnalyzer.callHints` | Off | Show effects on the actual arguments at a call |
+| `bloodAnalyzer.referenceLens` | Off | Show reference counts above declarations |
+
+### Installation
+
 Use a trusted local folder and disable other Blood language servers to avoid duplicate suggestions. For an offline setup, set `bloodAnalyzer.serverPath` in user settings to the absolute path of a compatible **blood** executable supporting `blood lsp`. Features depend on that build. The bundled release is based on Blood 0.0.28. macOS downloads are not notarized.
 
 Published by [Sharif](https://github.com/sharifhsn). Independent MIT-licensed work based on [Anomaly's Blood compiler](https://github.com/anomalyco/blood). [Source, tests and issue tracker](https://github.com/sharifhsn/blood-analyzer).

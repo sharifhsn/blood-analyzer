@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Completion ranks visible names by spelling, expected type and scope. It offers missing fields and match arms, understands initials, and inserts call arguments with `mut` and `move`.
+- Type `$todo` in an expression to see its expected type and matching locals. Quick fixes check each replacement with the compiler.
+- Inspect nested ownership paths on calls. Follow links from diagnostics to the earlier move or the declaration involved.
+- Find fields and variant payloads in the outline and workspace search. Rename resolved struct fields across files, including shorthand initializers.
+- Add an inferred type, complete required fields, handle or propagate errors, and apply checked collection and arena fixes.
+- In VS Code, jump into read-only standard library source and follow changes to other files on disk. Turn on call hints and reference counts in settings.
+
 ## 0.4.2
 
 Updated the native server and standard library to Blood 0.0.28.
