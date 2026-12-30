@@ -21,6 +21,7 @@ pub impl Measured for Panel { fn total(t: Self) -> u64 { t.size.width } }
 """
 # Body up to the cursor, a label that must be offered, and its detail (None: any).
 CASES = [
+    ("std.sys.Stdio.", "write_out", None),
     ("panel.", "size", "pub size: Size"),
     ("panel.", "total", "fn total(t: Self) -> u64"),
     ("panel.size.", "width", "pub width: u64"),

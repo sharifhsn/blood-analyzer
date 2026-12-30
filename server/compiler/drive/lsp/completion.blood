@@ -40,6 +40,7 @@ priv struct LspStdDocs {
     priv pack: Option<Vec<u8>> = .None
     priv files: Set<str> = Set.new()
     priv functions: Map<str, LspMember> = Map.new()
+    priv operations: Map<str, Vec<LspMember>> = Map.new()
     priv enums: Map<str, Vec<LspVariant>> = Map.new()
     /// Written return type of each function, without its arguments.
     priv returns: Map<str, str> = Map.new()
@@ -63,6 +64,7 @@ priv fn lsp_std_docs(lib: QueryStd, mut cache: LspStdDocs, path: str) needs { st
             .Enum => "enum"
             .Struct => "struct"
             .Trait => "trait"
+            .Service => "service"
             _ => continue
         }
         let source = std.bytes.to_str(row.snippet.view_of()) ?? continue
@@ -85,6 +87,23 @@ priv fn lsp_std_docs(lib: QueryStd, mut cache: LspStdDocs, path: str) needs { st
         let tree = blood.parse(source) ?? continue
         for item in tree.items {
             if item.kind is .Enum { cache.enums.insert(full.clone(), lsp_surface_variants(tree, item, false)) }
+            // A partial call can be the first use of this service. In that
+            // case the checked index has no operations for it yet.
+            if item.kind is .Service { members, .. } {
+                let hidden = Set.new<str>()
+                for id in members {
+                    let m = tree.members[id.index()]
+                    if m.private_item { let _ = hidden.insert(m.name.clone()) }
+                }
+                let ops: Vec<LspMember> = []
+                for (name, op) in lsp_item_members(tree, item, source) {
+                    if op.method && !hidden.contains_str(name) {
+                        ops.push(LspMember { name: name.clone(), sig: op.sig.clone(), docs: op.doc.clone() })
+                    }
+                }
+                cache.operations.insert(full.clone(), ops)
+                continue
+            }
             let members: Vec<(str, LspField)> = []
             for (name, member) in lsp_item_members(tree, item, source) {
                 members.push((name.clone(), LspField { doc: lsp_docs_above(source, member.name_span.lo), ..member.clone() }))
@@ -786,6 +805,9 @@ priv fn lsp_complete(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64, snipp
         lsp_suggest(mut s, leaf, if instance { 2 } else { kind }, d.sig, d.doc, d.path == rel)
     }
     if dot && !instance {
+        if be.std_docs.operations.get_view_str(owner) is .Some(ops) {
+            for op in ops.view_of() { lsp_suggest(mut s, op.name, 2, op.sig, op.docs) }
+        }
         for path in be.std_members.keys_view() { lsp_child_namespace(mut s, owner, path) }
     }
     if dot && be.std_members.get_view_str(owner) is .Some(members) {
