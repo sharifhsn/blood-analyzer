@@ -1,0 +1,83 @@
+/// Rank the workspace before loading closed files. Only hits that will
+/// actually be returned need a line index and a live document mapping.
+namespace blood.drive
+
+priv struct LspSearchHit {
+    priv rank: u64
+    priv row: u64
+    priv member: Option<u64> = .None
+    priv name: str
+}
+
+priv fn lsp_search_rank(full: str, leaf: str, needle: str, raw: str, words: Vec<str>) -> Option<u64> {
+    if needle == "" { return .Some(0) }
+    let lower = std.text.lower(leaf)
+    if lower == needle { return .Some(0) }
+    let path = std.text.lower(full)
+    if path == needle { return .Some(0) }
+    if lower.starts_with(needle) { return .Some(1) }
+    if path.ends_with(".$needle") { return .Some(2) }
+    if path.starts_with(needle) { return .Some(3) }
+    if lower.contains(needle) { return .Some(4) }
+    if path.contains(needle) || (needle != raw && path.contains(raw)) { return .Some(5) }
+    if words.len() > 1 {
+        for word in words { if !path.contains(word) { return .None } }
+        return .Some(6)
+    }
+    if needle.len() >= 2 && lsp_prefix_quality(leaf, needle) is .Some { return .Some(7) }
+    .None
+}
+
+priv fn lsp_workspace_symbols(
+    be: LspBackend, query: str,
+) -> Vec<blood.lsp.SymbolInformation> needs { std.sys.Fs } {
+    let trimmed = query.trim()
+    let raw = std.text.lower(trimmed)
+    let needle = std.text.lower(normalize_raw_ident_path(trimmed))
+    let words = std.text.split_whitespace(needle)
+    let hits: Vec<LspSearchHit> = []
+    for d in be.defs {
+        if d.is_upstream_std || !d.has_span || d.path.is_empty() { continue }
+        let leaf = defs_last_segment(d.name)
+        if lsp_search_rank(d.display, leaf, needle, raw, words) is .Some(rank) {
+            hits.push(LspSearchHit { rank, row: d.def_index, name: d.display.clone() })
+        }
+        // An owner-only query should return the owner once, not every child.
+        if needle.is_empty() { continue }
+        for i in 0..d.members.len() {
+            let member = d.members[i]
+            let short = defs_last_segment(member.0)
+            let path = blood.declared_join(d.display, member.0)
+            let rank = lsp_search_rank(path, short, needle, raw, words) ?? continue
+            if rank > 2 && !std.text.lower(member.0).contains(needle) && words.len() < 2 &&
+                !needle.contains(".") && rank != 7 { continue }
+            hits.push(LspSearchHit { rank, row: d.def_index, member: .Some(i), name: move path })
+        }
+    }
+    hits.sort_by(|a: LspSearchHit, b: LspSearchHit| -> Ordering {
+        if a.rank != b.rank { return a.rank.cmp(b.rank) }
+        if a.name != b.name { return a.name.cmp(b.name) }
+        let da = be.defs[a.row]
+        let db = be.defs[b.row]
+        if da.path != db.path { return da.path.cmp(db.path) }
+        da.span.lo.cmp(db.span.lo)
+    })
+    let out: Vec<blood.lsp.SymbolInformation> = []
+    let cache = Map.new<str, (str, blood.lsp.LineIndex)>()
+    let maps = Map.new<str, blood.lsp.LiveSpanMap>()
+    for hit in move hits {
+        if out.len() == blood.lsp.WORKSPACE_SYMBOL_CAP { break }
+        let d = be.defs[hit.row]
+        let (span, kind, container) = if hit.member is .Some(i) {
+            let field = d.members[i].1
+            (field.name_span, lsp_member_kind(field), Option<str>.Some(lsp_namespace_of(hit.name)))
+        } else {
+            (d.selection_span, blood.lsp.def_tag_to_symbol_kind(d.tag), d.container_name.clone())
+        }
+        let loc = lsp_location_at(be, d, span, mut cache, mut maps) ?? continue
+        out.push(blood.lsp.SymbolInformation {
+            name: move hit.name, kind, location: loc, container_name: move container,
+        })
+    }
+    out
+}

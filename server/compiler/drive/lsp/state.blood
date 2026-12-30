@@ -69,9 +69,8 @@ priv struct LspDefInfo {
     priv parent_def_index: Option<u64> = .None
     priv container_name: Option<str> = .None
     priv uses: Vec<LspOccurrence> = []
-    priv fields: Vec<str> = []
+    priv members: Vec<(str, LspField)> = []
     priv operations: Vec<LspMember> = []
-    priv field_docs: Map<str, str> = Map.new()
     priv private: bool = false
     priv pkg: str = ""
 }

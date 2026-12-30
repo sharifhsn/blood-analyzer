@@ -55,7 +55,7 @@ pub enum LspReply {
     References { id: RpcId, result: Vec<Location>, token: u64 },
     Definition { id: RpcId, result: Option<Location>, token: u64 },
     DocumentSymbols { id: RpcId, result: Vec<DocumentSymbol>, token: u64 },
-    WorkspaceSymbols { id: RpcId, result: Vec<SymbolInformation>, token: u64 },
+    WorkspaceSymbols { id: RpcId, result: Vec<SymbolInformation>, token: u64, ranked: bool },
 }
 
 /// One ordered output produced by `Server.step_batch`.
@@ -970,12 +970,13 @@ priv fn server_apply(mut s: Server, move reply: LspReply) -> Vec<str> {
             }
             [encode_rpc_response(rpc_ok(id, std.json.encode<Vec<DocumentSymbol>>(result)))]
         },
-        LspReply.WorkspaceSymbols { id, result, token } => {
+        LspReply.WorkspaceSymbols { id, result, token, ranked } => {
             if !take_matching_in_flight(mut s.in_flight, id, .WorkspaceSymbols, token) {
                 return []
             }
             let syms: Vec<SymbolInformation> = result
-            sort_and_cap_workspace_symbols(mut syms, WORKSPACE_SYMBOL_CAP)
+            if ranked { syms.truncate(WORKSPACE_SYMBOL_CAP) }
+            else { sort_and_cap_workspace_symbols(mut syms, WORKSPACE_SYMBOL_CAP) }
             [encode_rpc_response(rpc_ok(id, std.json.encode<Vec<SymbolInformation>>(syms)))]
         },
     }

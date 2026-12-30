@@ -1,0 +1,43 @@
+/// The outline and member lookup share one set of parser spans. Each
+/// member belongs to the definition that supplied its source text.
+namespace blood.drive
+
+priv fn lsp_member_span(raw: blood.TextSpan) -> blood.lsp.ByteSpan {
+    blood.lsp.ByteSpan.new(raw.lo.to_u64(), raw.hi.to_u64())
+}
+
+priv fn lsp_index_members(
+    d: K2Def, row: u64, base: u64, skip: u64,
+    tree: blood.Surface, item: blood.SurfaceItem, text: str,
+    mut members: Vec<(str, LspField)>,
+) {
+    for (name, member) in lsp_item_members(tree, item, text) {
+        if member.name_span.lo < skip || member.span.lo < skip || member.span.hi > text.len() { continue }
+        let name_span = blood.lsp.ByteSpan.new(base + member.name_span.lo - skip, base + member.name_span.hi - skip)
+        let span = blood.lsp.ByteSpan.new(base + member.span.lo - skip, base + member.span.hi - skip)
+        let doc = d.sidecar.member_docs.get_cloned_str(name) ?? member.doc.clone()
+        members.push((name.clone(), LspField { owner: row, span, name_span, doc, ..member.clone() }))
+    }
+}
+
+priv fn lsp_member_kind(field: LspField) -> u32 {
+    if field.method { blood.lsp.SYMBOL_METHOD }
+    else if field.variant { blood.lsp.SYMBOL_ENUM_MEMBER }
+    else { blood.lsp.SYMBOL_FIELD }
+}
+
+priv fn lsp_nested_symbols(mut drafts: Vec<blood.lsp.SymbolDraft>, first: u64, d: LspDefInfo) {
+    let variants = Map.new<str, u64>()
+    for (name, member) in d.members {
+        let id = first + drafts.len()
+        let parent = if member.within == "" { d.def_index } else {
+            variants.get_cloned_str(member.within) ?? d.def_index
+        }
+        if member.variant { variants.insert(name.clone(), id) }
+        drafts.push(blood.lsp.SymbolDraft {
+            id, parent_id: .Some(parent), name: defs_last_segment(name),
+            detail: .Some(member.sig.clone()), kind: lsp_member_kind(member),
+            span: member.span, selection_span: member.name_span,
+        })
+    }
+}

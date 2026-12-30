@@ -55,7 +55,7 @@ priv fn lsp_literal_fields(
         let row = lsp_type_row(be, "struct", ns, path) ?? return false
         let d = be.defs[row]
         if d.private && d.ns != ns { return true }
-        for (name, field) in lsp_type_members(be, row) {
+        for (name, field) in be.defs[row].members {
             if used.contains_str(name) || (field.private && d.ns != ns) { continue }
             let same = names.get_cloned_str(name) is .Some(ty) && ty != "" && ty == field.head
             let insert = if same { name.clone() } else { "$name: " }

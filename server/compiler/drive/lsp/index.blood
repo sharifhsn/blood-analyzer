@@ -931,21 +931,9 @@ priv fn lsp_index_from_read(
         }
         let uses: Vec<LspOccurrence> = []
         let variants: Vec<LspVariant> = []
+        let members: Vec<(str, LspField)> = []
         if has_span && d.loaded {
-            uses = lsp_occurrences(read, i, out_idx, row_to_out, kept_rows, expr_targets, item_file_lo, sel_span, mut variants)
-        }
-        let fields: Vec<str> = []
-        if d.loaded && d.def.kind is .Struct { fields: fs, .. } {
-            for f in fs { if !f.private || !is_up { fields.push(f.name.clone()) } }
-        }
-        let field_docs: Map<str, str> = Map.new()
-        for field in fields {
-            if d.sidecar.member_docs.get_cloned_str(field) is .Some(doc) {
-                field_docs.insert(field.clone(), doc)
-            }
-        }
-        for v in variants {
-            if d.sidecar.member_docs.get_cloned_str(v.name) is .Some(doc) { field_docs.insert(v.name.clone(), doc) }
+            uses = lsp_occurrences(read, i, out_idx, row_to_out, kept_rows, expr_targets, item_file_lo, sel_span, mut variants, mut members)
         }
         let params: Vec<LspParam> = if d.tag == "fn" { lsp_params(sig) } else { [] }
         defs.push(LspDefInfo {
@@ -953,9 +941,8 @@ priv fn lsp_index_from_read(
             variants,
             return_owner: lsp_return_owner(read, d),
             operations,
-            field_docs,
+            members,
             uses,
-            fields,
             private: d.private,
             pkg: d.name.pkg.clone(),
             id: d.id,

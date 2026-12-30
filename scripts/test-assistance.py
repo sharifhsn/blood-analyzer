@@ -287,6 +287,50 @@ pub fn wrong() -> str {
     print('ok ownership causes, moved ranges and cross-file contracts')
 
 
+def symbols(ws):
+    text = TYPES + """pub trait Draw { fn draw(p: Self) -> u64 }
+impl Draw for Panel { fn draw(p: Panel) -> u64 { p.size.width } }
+pub fn recheck() {}
+pub fn check() {}
+pub fn check_status() {}
+pub fn early() {}
+"""
+    ws.change(text)
+    def outline():
+        return ws.c.ask('textDocument/documentSymbol', dict(textDocument=ws.c.doc))
+    def search(query):
+        return ws.c.ask('workspace/symbol', dict(query=query))
+    def select(at):
+        return ws.text[ws.offset(at['start']):ws.offset(at['end'])]
+    def children(name):
+        return {c['name']: c for c in next(r for r in outline() if r['name'] == name)['children']}
+    panel = children('Panel')
+    assert list(panel) == ['title', 'size', 'active'], panel
+    assert select(panel['size']['selectionRange']) == 'size'
+    assert select(panel['size']['range']).endswith('size: Size')
+    failed = children('State')['Failed']
+    why, = failed['children']
+    assert why['name'] == 'why' and select(why['selectionRange']) == 'why'
+    assert 'draw' in children('Draw')
+    assert [s['name'] for s in search('check')][:3] == ['demo.check', 'demo.check_status', 'demo.recheck']
+    assert 'demo.Panel.make_label' in [s['name'] for s in search('ML')]
+    hit, = search('state why')
+    assert hit['name'] == 'demo.State.Failed.why' and select(hit['location']['range']) == 'why', hit
+    assert search('panel active')[0]['name'] == 'demo.Panel.active'
+    ws.change('// 🎨\n' + text.replace('pub active:', 'pub engaged:').replace('p.active', 'p.engaged').replace('active: true', 'engaged: true'))
+    assert 'engaged' in children('Panel') and 'active' not in children('Panel')
+    hit, = search('Panel.engaged')
+    assert select(hit['location']['range']) == 'engaged'
+    ws.change('namespace demo\n' + ''.join(f'pub fn x_{i}_needle() {{}}\n' for i in range(265)) +
+              'pub fn needle() {}\npub fn read() { need }\n')
+    ranked = search('needle')
+    assert len(ranked) == 200 and ranked[0]['name'] == 'demo.needle', ranked[:2]
+    start = ws.text.index(' need }') + 1
+    many = ws.query('completion', start, context={'triggerKind': 1})
+    assert many['isIncomplete'] and len(many['items']) == 256, str(many)[:200]
+    print('ok outline, nested fields, ranked workspace search and large result lists')
+
+
 def snapshot(root):
     return {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file()}
 
@@ -305,6 +349,7 @@ def run(server, encoding):
             inferred(ws)
             access(ws)
             links(ws)
+            symbols(ws)
         with Client(server, root) as c:
             snippets(Workspace(c, encoding, snippets=True))
         assert snapshot(root) == before

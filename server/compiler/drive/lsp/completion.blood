@@ -642,7 +642,7 @@ priv fn lsp_owner_path(be: LspBackend, ns: str, owner: str) -> str {
 /// Variants with their payloads and docs as written.
 priv fn lsp_suggest_variants(mut be: LspBackend, mut s: LspSuggestions, ns: str, owner: str) needs { std.sys.Fs } {
     if lsp_type_row(be, "enum", ns, owner) is .Some(row) {
-        for (name, member) in lsp_type_members(be, row) {
+        for (name, member) in be.defs[row].members {
             if member.variant && (!member.private || be.defs[row].ns == ns) { lsp_suggest(mut s, name, 20, member.sig, member.doc) }
         }
         return
@@ -656,7 +656,7 @@ priv fn lsp_suggest_variants(mut be: LspBackend, mut s: LspSuggestions, ns: str,
 /// Fields with their types, and the methods of each impl written for `owner`.
 priv fn lsp_suggest_members(be: LspBackend, mut s: LspSuggestions, owner: str, ns: str = "") needs { std.sys.Fs } {
     if lsp_type_row(be, "struct", "", owner) is .Some(row) {
-        for (name, member) in lsp_type_members(be, row) {
+        for (name, member) in be.defs[row].members {
             if !member.private || be.defs[row].ns == ns { lsp_suggest(mut s, name, 5, member.sig, member.doc) }
         }
     }
@@ -666,7 +666,7 @@ priv fn lsp_suggest_members(be: LspBackend, mut s: LspSuggestions, owner: str, n
         let target = d.sig[at + 5..d.sig.len()]
         let end = target.find("<") ?? target.len()
         if target[0..end].trim() != owner { continue }
-        for (name, member) in lsp_type_members(be, d.def_index) { if member.method && lsp_method_matches(owner, s.element, lsp_params(member.sig)) { lsp_suggest(mut s, name, 2, member.sig, member.doc) } }
+        for (name, member) in d.members { if member.method && lsp_method_matches(owner, s.element, lsp_params(member.sig)) { lsp_suggest(mut s, name, 2, member.sig, member.doc) } }
     }
 }
 

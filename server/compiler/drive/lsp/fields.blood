@@ -1,6 +1,6 @@
 namespace blood.drive
 
-/// A struct field, enum variant, payload field or method as it is written, found on request so that edits pay nothing for it.
+/// A struct field, enum variant, payload field or method as written.
 priv struct LspField {
     priv owner: u64
     priv sig: str
@@ -8,6 +8,7 @@ priv struct LspField {
     priv head: str
     priv doc: str
     priv name_span: blood.lsp.ByteSpan
+    priv span: blood.lsp.ByteSpan
     priv private: bool = false
     priv variant: bool = false
     priv method: bool = false
@@ -27,31 +28,6 @@ priv fn lsp_type_row(be: LspBackend, tag: str, ns: str, name: str) -> Option<u64
     exact
 }
 
-/// Members of the type, trait or impl at `row`, read from its own source text.
-priv fn lsp_type_members(be: LspBackend, row: u64) -> Vec<(str, LspField)> needs { std.sys.Fs } {
-    let d = be.defs[row]
-    let cache: Map<str, (str, blood.lsp.LineIndex)> = Map.new()
-    let (text, _) = lsp_read_file_text(be, be.uri_by_rel, d.path, mut cache, true) ?? return []
-    if d.span.hi > text.len() || !text.is_char_boundary(d.span.lo) || !text.is_char_boundary(d.span.hi) { return [] }
-    let head = "namespace field\n"
-    let src = head.clone()
-    src.push(text[d.span.lo..d.span.hi])
-    let .Ok(tree) = (try blood.parse(src)) else { return [] }
-    let out: Vec<(str, LspField)> = []
-    for item in tree.items {
-        for (name, member) in lsp_item_members(tree, item, src) {
-            let lo = member.name_span.lo - head.len() + d.span.lo
-            out.push((name.clone(), LspField {
-                owner: row, sig: member.sig.clone(), head: member.head.clone(),
-                doc: d.field_docs.get_cloned_str(name) ?? member.doc.clone(),
-                private: member.private, variant: member.variant, method: member.method, within: member.within.clone(),
-                name_span: blood.lsp.ByteSpan.new(lo, lo + member.name_span.len()),
-            }))
-        }
-    }
-    out
-}
-
 priv fn lsp_written_field(tree: blood.Surface, f: blood.SurfaceField, src: str, within: str) -> Option<LspField> {
     let ty = tree.types[f.ty.index()].span
     let raw: [u8] = src
@@ -61,7 +37,7 @@ priv fn lsp_written_field(tree: blood.Surface, f: blood.SurfaceField, src: str, 
     let vis = if f.private || within != "" { "" } else { "pub " }
     .Some(LspField {
         owner: 0, sig: "$vis${f.name}: $written", head: lsp_type_name(tree, f.ty), doc: "",
-        name_span, private: f.private, within: within.clone(),
+        name_span, span: lsp_member_span(f.span), private: f.private, within: within.clone(),
     })
 }
 
@@ -78,7 +54,7 @@ priv fn lsp_item_members(tree: blood.Surface, item: blood.SurfaceItem, src: str)
             let name_span = lsp_find_last_ident(raw, v.name, v.span.lo.to_u64(), stop) ?? continue
             out.push((v.name.clone(), LspField {
                 owner: 0, sig: src[name_span.lo..hi].trim(), head: "", doc: "", private: v.private || v.fields.any(|f| f.private), variant: true,
-                name_span,
+                name_span, span: lsp_member_span(v.span),
             }))
             for f in v.fields {
                 if lsp_written_field(tree, f, src, v.name) is .Some(member) { out.push(("${v.name}.${f.name}", member)) }
@@ -87,7 +63,8 @@ priv fn lsp_item_members(tree: blood.Surface, item: blood.SurfaceItem, src: str)
         .Struct { fields } => for f in fields {
             if lsp_written_field(tree, f, src, "") is .Some(member) { out.push((f.name.clone(), member)) }
         }
-        .Trait { members, .. } | .Service { members, .. } | .Impl { members, .. } => for id in members {
+        .Trait { members, .. } | .Service { members, .. } | .Impl { members, .. }
+        | .Layer { members, .. } => for id in members {
             let m = tree.members[id.index()]
             let hi = match m.kind {
                 .Fn { body, .. } => tree.exprs[body.index()].span.lo.to_u64()
@@ -99,7 +76,7 @@ priv fn lsp_item_members(tree: blood.Surface, item: blood.SurfaceItem, src: str)
             let head = if lsp_find_last_ident(raw, "fn", m.span.lo.to_u64(), name_lo) is .Some(kw) { kw.lo } else { name_lo }
             out.push((m.name.clone(), LspField {
                 owner: 0, sig: src[head..hi].trim(), head: "", doc: lsp_docs_above(src, head), method: true,
-                name_span: blood.lsp.ByteSpan.new(m.name_span.lo.to_u64(), m.name_span.hi.to_u64()),
+                name_span: lsp_member_span(m.name_span), span: lsp_member_span(m.span),
             }))
         }
         _ => ()
@@ -118,7 +95,7 @@ priv fn lsp_called_method(be: LspBackend, doc: blood.lsp.OpenDoc, off: u64, word
 priv fn lsp_has_methods(tag: str) -> bool { tag == "trait" || tag == "service" || tag == "impl" }
 
 priv fn lsp_field_named(be: LspBackend, row: u64, name: str) -> Option<LspField> needs { std.sys.Fs } {
-    for (field, info) in lsp_type_members(be, row) {
+    for (field, info) in be.defs[row].members {
         if field == name { return .Some(info.clone()) }
     }
     .None
@@ -371,7 +348,7 @@ priv fn lsp_field_at(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Op
         for row in rows {
             let tag = be.defs[row].tag
             if !(tag == "struct" || tag == "enum" || lsp_has_methods(tag)) || !be.defs[row].span.touches(off) { continue }
-            for (_, member) in lsp_type_members(be, row) {
+            for (_, member) in be.defs[row].members {
                 if member.name_span == span { return .Some((member.clone(), span)) }
             }
         }

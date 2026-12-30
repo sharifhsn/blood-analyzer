@@ -71,7 +71,7 @@ priv fn null_reply(move action: LspAction) -> LspReply {
         .References { id, token, .. } => .References { id, result: [], token },
         .Definition { id, token, .. } => .Definition { id, result: .None, token },
         .DocumentSymbols { id, token, .. } => .DocumentSymbols { id, result: [], token },
-        .WorkspaceSymbols { id, token, .. } => .WorkspaceSymbols { id, result: [], token },
+        .WorkspaceSymbols { id, token, .. } => .WorkspaceSymbols { id, result: [], token, ranked: false },
     }
 }
 
@@ -176,7 +176,7 @@ fn RecordingHost.handle(mut host: RecordingHost, move action: LspAction) -> LspR
                 token,
             }
         },
-        LspAction.WorkspaceSymbols { id, token, .. } => LspReply.WorkspaceSymbols { id, result: [], token },
+        LspAction.WorkspaceSymbols { id, token, .. } => LspReply.WorkspaceSymbols { id, result: [], token, ranked: false },
     }
 }
 

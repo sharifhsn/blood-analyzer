@@ -71,7 +71,7 @@ fn LspWsHost.handle(mut host: LspWsHost, move action: LspAction) -> LspReply {
                 push_workspace_symbols(mut out, uri, move doc_syms, .None, query)
             }
             host.last_query = .Some(query)
-            LspReply.WorkspaceSymbols { id, result: out, token }
+            LspReply.WorkspaceSymbols { id, result: out, token, ranked: false }
         },
         other => null_reply(move other),
     }
