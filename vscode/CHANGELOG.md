@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - Completion ranks visible names by spelling, expected type and scope. It offers missing fields and match arms, understands initials, and inserts call arguments with `mut` and `move`.
 - Type `$todo` in an expression to see its expected type and matching locals. Quick fixes check each replacement with the compiler.
