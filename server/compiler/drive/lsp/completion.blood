@@ -121,7 +121,10 @@ priv fn lsp_add_keywords(mut s: LspSuggestions, words: str) {
 priv fn lsp_cursor_tree(be: LspBackend, doc: blood.lsp.OpenDoc, start: u64, end: u64) -> Option<blood.Surface> {
     if be.syntax_recovery.get_view_str(doc.uri) is .Some(source) && source.text.len() == doc.text.len() {
         for gap in source.gaps {
-            if gap.lo.to_u64() <= start && start <= gap.hi.to_u64() {
+            // A cursor after trailing spaces still edits the last incomplete
+            // expression. Recovery ends at the token, before those spaces.
+            let hi = gap.hi.to_u64()
+            if gap.lo.to_u64() <= start && (start <= hi || (doc.text.is_char_boundary(hi) && doc.text[hi..start].trim().is_empty())) {
                 // Keep the live prefix within the declaration being edited.
                 // Recover the cursor itself with the normal completion parser.
                 let live = source.text[0..gap.lo.to_u64()].clone()

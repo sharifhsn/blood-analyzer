@@ -153,6 +153,8 @@ def ranking(ws):
     strings = complete('title.|')
     assert {'len', 'split', 'trim'} <= set(strings)
     assert not {'Ascii', 'Builder', 'join', 'from_utf8'}.intersection(strings), list(strings)
+    choices = complete('if |', 'pub fn choose(text: str, ok: bool, count: u64) -> bool { ', '')
+    assert next(iter(choices)) == 'ok', list(choices)
     print('ok ordered completion, scope, receivers, types, missing fields and variants')
 
 
@@ -208,7 +210,13 @@ def inferred(ws):
     assert not ws.errors()
     assert not ws.actions(index, 'refactor')
     assert not [h for h in ws.hints() if h['kind'] == 1]
-    print('ok inlay edits, type refactoring and code action filters')
+    src = 'pub fn total(n: u64) -> str { let more = n + 1; "more $more" }'
+    ws.change(src)
+    at = src.rindex('more')
+    assert 'more: u64' in ws.query('hover', at)['contents']['value']
+    assert ws.query('definition', at)['range']['start'] == ws.pos(src.index('more'))
+    assert ws.query('hover', src.index('more $')) is None
+    print('ok inlay edits, interpolation, type refactoring and code action filters')
 
 
 def access(ws):

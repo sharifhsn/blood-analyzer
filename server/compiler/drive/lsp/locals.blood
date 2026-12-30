@@ -64,7 +64,17 @@ priv fn lsp_pattern_decls(
 priv fn lsp_local_at(
     be: LspBackend, doc: blood.lsp.OpenDoc, off: u64,
 ) -> Option<(LspOccurrence, LspOccurrence)> {
-    let hit = lsp_occurrence_at(be, doc, off) ?? return .None
+    let hit = lsp_occurrence_at(be, doc, off) ?? {
+        // A string token covers its interpolations. Verify a parsed hole,
+        // then use the checked slot at its declaration for hover and F12.
+        let word = lsp_word_at(doc.text, off) ?? return .None
+        if word.lo == 0 || doc.text.byte(word.lo - 1) != '$' { return .None }
+        let info = lsp_source_find(doc.text, word.lo) ?? return .None
+        if info.def_start >= info.def_end { return .None }
+        let site = lsp_occurrence_at(be, doc, info.def_start) ?? return .None
+        if !site.declaration || site.span.lo != info.def_start || site.span.hi != info.def_end { return .None }
+        LspOccurrence { symbol: site.symbol, span: word }
+    }
     if hit.symbol.local is .None { return .None }
     for occ in be.defs[hit.symbol.row].uses {
         if occ.declaration && occ.symbol == hit.symbol {
