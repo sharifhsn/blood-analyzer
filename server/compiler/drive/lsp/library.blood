@@ -1,0 +1,77 @@
+/// Go to Definition for clients with a read-only blood-std document
+/// provider. Resolve the compiler ID against the verified std frame. The
+/// document request is a lookup of a previously issued URI, never a path.
+namespace blood.drive
+
+/// K2 assigns ordinals to mounted definitions. The packed source file
+/// still uses the ingest lineage from the sealed declaration catalog.
+priv fn lsp_library_member(be: LspBackend, d: LspDefInfo) -> Option<LspStdMember> {
+    if !d.is_upstream_std || d.private { return .None }
+    let at = k2_last_dot(d.display) ?? return .None
+    let members = be.std_members.get_view_str(d.display[0..at]) ?? return .None
+    for m in members.view_of() {
+        if m.name == d.display[at + 1..d.display.len()] { return .Some(m.clone()) }
+    }
+    .None
+}
+
+priv fn lsp_library_span(source: str, name: str, word: str) -> Option<blood.lsp.ByteSpan> {
+    let tree = blood.parse(source) ?? return .None
+    for item in tree.items {
+        if defs_last_segment(item.name) != name { continue }
+        if name == word {
+            let end = item.name_span.hi.to_u64()
+            if end < name.len() || end > source.len() { return .None }
+            let lo = end - name.len()
+            if !source.is_char_boundary(lo) || source[lo..end] != name { return .None }
+            return .Some(blood.lsp.ByteSpan.new(lo, end))
+        }
+        for (label, member) in lsp_item_members(tree, item, source) {
+            if !member.private && label == word { return .Some(member.name_span) }
+        }
+    }
+    .None
+}
+
+/// A stored declaration includes its docs and original body. An opaque
+/// content digest keeps different versions openable side by side.
+priv fn lsp_library_definition(
+    mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64,
+) -> Option<blood.lsp.Location> needs { std.sys.Fs } {
+    if !be.options.standard_library || !be.current_index { return .None }
+    let token = lsp_word_at(doc.text, off) ?? return .None
+    let word = doc.text[token.lo..token.hi].clone()
+    let snap = be.snapshots.entries.get_view_str(doc.uri) ?? return .None
+    if snap.version != doc.version || snap.text != doc.text { return .None }
+    let targets: Vec<u64> = []
+    if lsp_occurrence_at(be, doc, off) is .Some(occ) {
+        if occ.symbol.local is .Some || occ.symbol.field is .Some { return .None }
+        targets.push(occ.symbol.row)
+    }
+    if lsp_lookup_nav(be, doc.uri, off) is .Some(nav) && nav.target is .Def { def_index } {
+        targets.push(def_index)
+    }
+    if snap.index.lookup(off) is .Some(hit) && hit.def_index < be.defs.len()
+        && lsp_resolve_target(be, hit, false) is .Some(row) { targets.push(row) }
+    let seen = Set.new<u64>()
+    for row in targets {
+        if row >= be.defs.len() || !seen.insert(row) { continue }
+        let d = be.defs[row]
+        let member = lsp_library_member(be, d) ?? continue
+        let file = k2_std_frame_for(be.std_lib, mut be.std_docs.pack, member.path) ?? continue
+        let (source, _) = k2_std_row_text(file, member.lineage) ?? continue
+        let span = lsp_library_span(source, defs_last_segment(d.display), word) ?? continue
+        let digest = blood.Hash.hex(blood.ingest.source_digest(source))
+        let uri = "blood-std:/$digest/${d.display}.blood"
+        let range = span.to_range(blood.lsp.LineIndex.build(source), source, be.encoding)
+        let documents = std.mem.take(mut be.std_docs.documents)
+        if documents.len() >= 32 && !documents.contains_str(uri) {
+            let oldest = documents.keys_view()[0].clone()
+            let _ = documents.shift_remove(oldest)
+        }
+        documents.insert(uri.clone(), move source)
+        be.std_docs.documents = move documents
+        return .Some(blood.lsp.Location { uri, range })
+    }
+    .None
+}

@@ -22,6 +22,7 @@ priv const MAX_IN_FLIGHT: u64 = 1_024u64
 /// `LspReply.Diagnostics` entry for `uri`).
 pub enum LspAction {
     Configure(AnalyzerOptions),
+    Watched(Vec<FileEvent>),
     Initialize { root_uri: Option<str>, root_path: Option<str>, encoding: PositionEncoding },
     DidOpen { doc: OpenDoc },
     DidChange { doc: OpenDoc },
@@ -380,7 +381,7 @@ fn handle_request(mut s: Server, move id: RpcId, method: str, params_json: str) 
             },
         }
     }
-    if method == "textDocument/codeLens" || method == "textDocument/signatureHelp" || method == "textDocument/documentHighlight" ||
+    if method == "blood/standardLibrary" || method == "textDocument/codeLens" || method == "textDocument/signatureHelp" || method == "textDocument/documentHighlight" ||
         method == "textDocument/typeDefinition" || method == "textDocument/implementation" ||
         method == "textDocument/selectionRange" || method == "textDocument/prepareCallHierarchy" || method == "callHierarchy/incomingCalls" || method == "callHierarchy/outgoingCalls" ||
         method == "textDocument/prepareRename" || method == "textDocument/rename" ||
@@ -527,6 +528,11 @@ priv fn handle_notification(mut s: Server, method: str, params_json: str) -> Vec
             .Some(doc) => action_event(LspAction.DidOpen { doc }),
             .None => [],
         }
+    }
+    if method == "workspace/didChangeWatchedFiles" {
+        let batch = std.json.decode<FileChanges>(params_json) ?? return []
+        if batch.changes.is_empty() { return [] }
+        return action_event(.Watched(move batch.changes))
     }
     if method == "textDocument/didSave" {
         let params: DidSaveTextDocumentParams = try {

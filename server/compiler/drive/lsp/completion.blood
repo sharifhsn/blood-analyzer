@@ -32,9 +32,11 @@ priv fn lsp_service_members(mut read: K2Read, i: u64) -> Vec<LspMember> needs { 
 priv struct LspStdMember {
     priv name: str
     priv path: str
+    priv lineage: blood.ingest.Lineage
 }
 
 priv struct LspStdDocs {
+    priv documents: Map<str, str> = Map.new()
     priv pack: Option<Vec<u8>> = .None
     priv files: Set<str> = Set.new()
     priv functions: Map<str, LspMember> = Map.new()
@@ -101,7 +103,7 @@ priv fn lsp_std_members(mut members: Map<str, Vec<LspStdMember>>, decls: Vec<V2D
         let at = k2_last_dot(full) ?? continue
         let leaf = full[at + 1..full.len()]
         if leaf == "" || !lsp_is_ident_byte(leaf.byte(0)) { continue }
-        members.push_entry<str, LspStdMember>(full[0..at].clone(), LspStdMember { name: leaf.clone(), path: d.path.clone() })
+        members.push_entry<str, LspStdMember>(full[0..at].clone(), LspStdMember { name: leaf.clone(), path: d.path.clone(), lineage: d.lineage })
     }
 }
 

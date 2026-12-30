@@ -43,6 +43,7 @@ function projectFor(uri) {
 function preferences(uri) {
   const config = vscode.workspace.getConfiguration('bloodAnalyzer',uri)
   return {
+    standardLibrary:true,
     functionHints:config.get('functionHints',false),
     callHints:config.get('callHints',false),
     referenceLens:config.get('referenceLens',false),
@@ -69,6 +70,19 @@ async function showReferences(target) {
   if (uses.length) await vscode.commands.executeCommand('editor.action.showReferences',doc.uri,position,uses)
 }
 
+// Resolve only virtual names issued by the compiler. No network or
+// filesystem fallback, even for a hand-written URI.
+async function provideTextDocumentContent(uri, token) {
+  const key = uri.toString()
+  if (!/^blood-std:\/[0-9a-f]{64}\/[a-zA-Z0-9_.]+\.blood$/.test(key)) return
+  for (const {client} of clients.values()) {
+    if (token.isCancellationRequested) return
+    if (!client?.isRunning() || !client.initializeResult?.capabilities?.experimental?.bloodAnalyzerLibrary) continue
+    const text = await client.sendRequest('blood/standardLibrary',{textDocument:{uri:key}},token)
+    if (typeof text === 'string') return text
+  }
+}
+
 async function start(doc) {
   if (doc.languageId !== 'blood' || doc.uri.scheme !== 'file') return
   const cwd = projectFor(doc.uri)
@@ -80,10 +94,13 @@ async function start(doc) {
     if (clients.get(cwd) !== state) return
     const folder = {uri:vscode.Uri.file(cwd), name:path.basename(cwd), index:0}
     state.command = command
+    state.watchers = ['**/*.blood','blood-lint.json'].map(pattern =>
+      vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder,pattern)))
     state.client = new LanguageClient('bloodAnalyzer', 'Blood Analyzer ('+folder.name+')',
       {command, args:['lsp'], options:{cwd, env:environment(command)}},
       {
         workspaceFolder:folder,
+        synchronize:{fileEvents:state.watchers},
         initializationOptions:{bloodAnalyzer:preferences(doc.uri)},
         documentSelector:[{scheme:'file', language:'blood', pattern:{baseUri:folder.uri.toString(),pattern:'**/*.blood'}}],
         diagnosticCollectionName:'blood-analyzer',
@@ -103,6 +120,7 @@ async function start(doc) {
   } catch (e) {
     if (clients.get(cwd) !== state) return
     clients.delete(cwd)
+    state.watchers?.forEach(w => w.dispose())
     if (state.client) await state.client.dispose().catch(()=>{})
     vscode.window.showErrorMessage('Blood Analyzer could not start. '+e.message, 'Retry')
       .then(choice => { if (choice) return start(doc) })
@@ -112,7 +130,10 @@ async function start(doc) {
 async function stop() {
   const previous = [...clients.values()]
   clients.clear()
-  for (const state of previous) state.hints?.dispose()
+  for (const state of previous) {
+    state.hints?.dispose()
+    state.watchers?.forEach(w => w.dispose())
+  }
   await Promise.allSettled(previous.map(s=>s.client?.dispose()))
 }
 
@@ -126,6 +147,7 @@ exports.activate = async ctx => {
   const restart = async () => { await stop(); await open() }
   const register = (id, fn) => vscode.commands.registerCommand('bloodAnalyzer.'+id,fn)
   ctx.subscriptions.push(require('./tests.cjs').register({projectFor,server,environment}),
+    vscode.workspace.registerTextDocumentContentProvider('blood-std',{provideTextDocumentContent}),
     vscode.workspace.onDidOpenTextDocument(start),
     vscode.workspace.onDidChangeConfiguration(e => {
       if (e.affectsConfiguration('bloodAnalyzer')) return restart()

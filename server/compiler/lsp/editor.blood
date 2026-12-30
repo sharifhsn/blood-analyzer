@@ -143,6 +143,7 @@ priv struct OutgoingCall {
 }
 
 pub enum EditorQuery {
+    Library
     Lenses
     Signature { position: Position }
     Highlights { position: Position }
@@ -160,6 +161,7 @@ pub enum EditorQuery {
 }
 
 pub enum EditorResult {
+    Library(Option<str>)
     Lenses(Vec<CodeLens>)
     Signature(Option<SignatureHelp>)
     Highlights(Vec<DocumentHighlight>)
@@ -178,6 +180,8 @@ pub enum EditorResult {
 
 priv fn editor_reply(move id: RpcId, move result: EditorResult) -> RpcResponse {
     match move result {
+        .Library(.Some(text)) => rpc_ok(id, std.json.encode<str>(text))
+        .Library(.None) => rpc_ok_null(id)
         .Lenses(items) => rpc_ok(id, std.json.encode<Vec<CodeLens>>(items))
         .Signature(.Some(help)) => rpc_ok(id, std.json.encode<SignatureHelp>(help))
         .Highlights(items) => rpc_ok(id, std.json.encode<Vec<DocumentHighlight>>(items))
@@ -219,6 +223,11 @@ test "Fix All answers to its own kind and the kinds above it" {
 }
 
 priv fn editor_request(mut s: Server, move id: RpcId, method: str, raw: str) -> Vec<LspEvent> {
+    if method == "blood/standardLibrary" {
+        let p = std.json.decode<DocumentSymbolParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "missing library URI")
+        let token = record_in_flight(mut s.in_flight, mut s.next_token, id, .Editor)
+        return action_event(.Editor { id, uri: p.text_document.uri, version: 0, query: .Library, token })
+    }
     let (uri, query) = if method == "textDocument/codeLens" {
         let p = std.json.decode<DocumentSymbolParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid code lens request")
         (p.text_document.uri, EditorQuery.Lenses)

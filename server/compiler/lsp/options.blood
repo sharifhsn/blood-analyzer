@@ -10,6 +10,7 @@ pub struct AnalyzerOptions {
     pub call_hints: bool = false
     pub reference_lens: bool = false
     pub call_snippets: bool = true
+    pub standard_library: bool = false
 }
 
 priv fn analyzer_options(body: str) -> AnalyzerOptions {
@@ -22,6 +23,7 @@ priv fn analyzer_options(body: str) -> AnalyzerOptions {
 @derive(std.Json, std.Eq)
 pub struct AnalyzerCapabilities {
     @std.Json(rename: "bloodAnalyzerHints") pub native_hints: bool = true
+    @std.Json(rename: "bloodAnalyzerLibrary") pub library: bool = true
 }
 
 @derive(std.Json, std.Eq)

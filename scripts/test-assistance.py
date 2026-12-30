@@ -492,6 +492,41 @@ pub fn explicit() -> Size { Size { width: 3, height: 0 } }
         f.unlink()
 
 
+def watched(ws):
+    c = ws.c
+    path = c.root / 'changing.blood'
+    peer = dict(uri=path.as_uri())
+    original = 'namespace demo\npub fn external() -> u64 { 1 }\n'
+    broken = 'namespace demo\npub fn external() -> bool { true }\n'
+    def notify(kind):
+        c.send('workspace/didChangeWatchedFiles', dict(changes=[dict(type=kind, **peer)]))
+    source = 'namespace demo\npub fn local() -> u64 { external() }\n'
+    ws.change(source)
+    version = c.version
+    assert any(d['code'] == 'unbound_name' for d in ws.errors())
+    try:
+        path.write_text(original)
+        notify(1)
+        assert not ws.errors(), ws.errors()
+        assert ws.query('definition', source.index('external'))['uri'] == path.as_uri()
+        path.write_text(broken)
+        notify(2)
+        assert [d['code'] for d in ws.errors()] == ['type_mismatch']
+        c.send('textDocument/didOpen', dict(textDocument=dict(**peer, text=original, version=1, languageId='blood')))
+        assert not ws.errors()
+        notify(2)
+        assert not ws.errors() and path.read_text() == broken
+        c.send('textDocument/didClose', dict(textDocument=peer))
+        assert [d['code'] for d in ws.errors()] == ['type_mismatch']
+        path.unlink()
+        notify(3)
+        assert any(d['code'] == 'unbound_name' for d in ws.errors())
+        assert c.version == version
+        print('ok external file creation, replacement, unsaved overlay, close and removal')
+    finally:
+        path.unlink(missing_ok=True)
+
+
 def snapshot(root):
     return {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file()}
 
@@ -515,6 +550,7 @@ def run(server, encoding):
             repairs(ws)
             rewrites(ws)
             field_uses(ws)
+            watched(ws)
         with Client(server, root) as c:
             snippets(Workspace(c, encoding, snippets=True))
         with Client(server, root) as c:

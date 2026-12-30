@@ -738,6 +738,18 @@ priv fn lsp_backend_handle(
             be.open_docs.insert(doc.uri.clone(), doc)
             lsp_refresh(mut be)
         }
+        .Watched(events) => {
+            if be.open_docs.is_empty() { return .None }
+            // One refresh per batch, always re-reading through project
+            // discovery. A disk event never replaces an open document.
+            for event in events {
+                if event.kind < 1 || event.kind > 3 || be.open_docs.contains_str(event.uri) { continue }
+                let path = lsp_rel_path(be.cfg.root, event.uri) ?? continue
+                if path.starts_with(".") || path.contains("/.") { continue }
+                if path.ends_with(".blood") || path == "blood-lint.json" { return lsp_refresh(mut be) }
+            }
+            .None
+        }
         .DidSave { .. } => lsp_refresh(mut be)
         .DidClose { uri } => {
             let _ = be.syntax_recovery.remove(uri)
@@ -803,6 +815,7 @@ priv fn lsp_backend_handle(
                     } else { .None }
                 }
             }
+            if result is .None { result = lsp_library_definition(mut be, doc, byte_offset) }
             .Definition { id, result, token }
         }
         .Editor { id, uri, version, query, token } => {

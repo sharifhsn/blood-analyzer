@@ -511,3 +511,13 @@ pub fn encode_rpc_response(resp: RpcResponse) -> str {
 pub fn encode_rpc_notification(note: RpcNotification) -> str {
     std.json.encode<RpcNotification>(note)
 }
+
+/// One create, change, or delete event from workspace/didChangeWatchedFiles.
+@derive(std.Json)
+pub struct FileEvent {
+    pub uri: str
+    @std.Json(rename: "type") pub kind: u32
+}
+
+@derive(std.Json)
+priv struct FileChanges { priv changes: Vec<FileEvent> }
