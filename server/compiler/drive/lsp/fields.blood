@@ -330,6 +330,10 @@ priv fn lsp_resolved_variant(be: LspBackend, doc: blood.lsp.OpenDoc, at: u64, wo
 /// Returns nothing when its owner is not known to be a type in the workspace.
 priv fn lsp_field_at(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Option<(LspField, blood.lsp.ByteSpan)> needs { std.sys.Fs } {
     if off > doc.text.len() || !be.current_index { return .None }
+    if lsp_occurrence_at(be, doc, off) is .Some(hit) && hit.symbol.field is .Some && !hit.shorthand {
+        let name = doc.text[hit.span.lo..hit.span.hi]
+        if lsp_field_named(be, hit.symbol.row, name) is .Some(member) { return .Some((member, hit.span)) }
+    }
     let start = off
     let end = off
     while start > 0 && lsp_is_ident_byte(doc.text.byte(start - 1)) { start -= 1 }

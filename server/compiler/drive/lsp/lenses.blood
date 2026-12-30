@@ -12,7 +12,7 @@ priv fn lsp_reference_lenses(be: LspBackend, doc: blood.lsp.OpenDoc) -> Vec<bloo
         // multiple paths, for instance as a type and a constructor.
         let seen = Set.new<(u64, u64)>()
         for occ in d.uses {
-            if occ.declaration || occ.symbol.local is .Some { continue }
+            if occ.declaration || occ.symbol.local is .Some || occ.symbol.field is .Some { continue }
             let row = occ.symbol.row
             if be.defs[row].path != rel || !seen.insert((row, occ.span.lo)) { continue }
             let count = counts.get_cloned(row) ?? 0
@@ -24,7 +24,7 @@ priv fn lsp_reference_lenses(be: LspBackend, doc: blood.lsp.OpenDoc) -> Vec<bloo
         let count = counts.get_cloned(row) ?? continue
         let d = be.defs[row]
         if !d.has_span || d.is_upstream_std || d.tag == "impl" || d.tag == "test" { continue }
-        if !d.uses.any(|o| o.declaration && o.symbol.local is .None && o.symbol.row == row) { continue }
+        if !d.uses.any(|o| o.declaration && o.symbol.local is .None && o.symbol.field is .None && o.symbol.row == row) { continue }
         let range = d.selection_span.to_range(doc.index, doc.text, be.encoding)
         if range.start.line != range.end.line { continue }
         let arg = blood.lsp.LensTarget { uri: doc.uri.clone(), version: doc.version, position: range.start }

@@ -1,0 +1,72 @@
+/// Attach uses to a declaration and its field ordinal. A spelling alone
+/// cannot distinguish two records that both have a field called `id`.
+namespace blood.drive
+
+priv fn lsp_field_symbol(
+    read: K2Read, row_to_out: Map<u64, u64>, id: blood_core.DefId, name: str,
+) -> Option<LspSymbol> {
+    let index = read.by_id.get_cloned(id) ?? return .None
+    let row = row_to_out.get_cloned(index) ?? return .None
+    let d = read.defs[index]
+    if !d.loaded || d.anchor is .None { return .None }
+    let .Struct { fields, .. } = d.def.kind else { return .None }
+    let field = k2_decl_field_index(fields, name) ?? return .None
+    if fields[field].name != name { return .None }
+    .Some(LspSymbol { row, field: .Some(field) })
+}
+
+/// Find the token immediately before a value's colon, or the value
+/// itself for a shorthand initializer. No scan through nearby expressions.
+priv fn lsp_initializer_uses(
+    read: K2Read, d: K2Def, row_to_out: Map<u64, u64>, base: u64, tokens: Vec<blood.LexToken>,
+    ty: std.meta.Def, fields: Vec<std.meta.FieldInit>, mut out: Vec<LspOccurrence>,
+) {
+    let owner = k2_slot_id(d, ty) ?? return
+    for f in fields {
+        if f.value.id >= d.spans.len() { continue }
+        let symbol = lsp_field_symbol(read, row_to_out, owner, f.name) ?? continue
+        let at = lsp_token_at(tokens, d.spans[f.value.id].rel_lo.to_u64())
+        if at >= tokens.len() { continue }
+        let explicit = at >= 2 && tokens[at - 1].text == ":"
+        let i = if explicit { at - 2 } else { at }
+        if tokens[i].text != f.name { continue }
+        let name = tokens[i].span
+        let span = blood.lsp.ByteSpan.new(base + name.lo.to_u64(), base + name.hi.to_u64())
+        out.push(LspOccurrence { symbol, span, shorthand: !explicit, write: true })
+    }
+}
+
+/// Reuse K2's body-local inference for chains, call results, indexed
+/// expressions and generic substitutions. Unknown receivers stay unlinked.
+priv fn lsp_index_field_uses(
+    read: K2Read, fi: u64, row_to_out: Map<u64, u64>, base: u64, tokens: Vec<blood.LexToken>,
+    mut dots: Option<K2DotIndex>, mut out: Vec<LspOccurrence>,
+) {
+    let d = read.defs[fi]
+    let has_fields = false
+    for expr in d.def.exprs {
+        match expr {
+            .StructInit { ty, fields, .. } | .StructUpdate { ty, fields, .. } =>
+                lsp_initializer_uses(read, d, row_to_out, base, tokens, ty, fields, mut out)
+            .Field => has_fields = true
+            _ => ()
+        }
+    }
+    if !has_fields { return }
+    let ctx = k2_prepare_def_ctx(read.defs, read.by_id, read.by_stem, fi)
+    let ix = std.mem.take(mut dots) ?? k2_build_dot_index(read.defs, read.by_id, read.by_display)
+    for i in 0..std.num.min<u64>(d.spans.len(), d.def.exprs.len()) {
+        let .Field { base: recv, field } = d.def.exprs[i] else { continue }
+        let value = k2_expr_val(read.defs, read.by_id, mut ix, mut ctx, recv.id, 0)
+        let .Nominal { id, .. } = k2_val_to_head(read.defs, read.by_id, fi, value) else { continue }
+        let symbol = lsp_field_symbol(read, row_to_out, id, field) ?? continue
+        let lo = d.spans[i].rel_lo.to_u64()
+        let end = lsp_token_at(tokens, lo + d.spans[i].len.to_u64())
+        if end < 2 || tokens[end - 1].text != field || tokens[end - 2].text != "." { continue }
+        let hit = tokens[end - 1].span
+        if hit.lo.to_u64() < lo { continue }
+        let span = blood.lsp.ByteSpan.new(base + hit.lo.to_u64(), base + hit.hi.to_u64())
+        out.push(LspOccurrence { symbol, span, write: lsp_write_token(tokens, end - 1) })
+    }
+    dots = .Some(move ix)
+}

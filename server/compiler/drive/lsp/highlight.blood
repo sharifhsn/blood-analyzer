@@ -34,6 +34,7 @@ priv fn lsp_highlights(be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Vec<
 
 priv fn lsp_symbol_style(d: LspDefInfo, occ: LspOccurrence) -> (u32, u32) {
     let flags: u32 = if occ.declaration { 1 } else if occ.write { 4 } else { 0 }
+    if occ.symbol.field is .Some { return (8, flags) }
     if occ.symbol.local is .Some(_) {
         return (if occ.parameter { 1 } else { 0 }, flags)
     }
@@ -83,7 +84,7 @@ priv fn lsp_semantic_tokens(be: LspBackend, doc: blood.lsp.OpenDoc, range: Optio
             if d.span.hi <= span.lo || d.span.lo >= span.hi || !d.has_span { continue }
             if be.uri_by_rel.get_view_str(d.path) is .Some(uri) && uri == doc.uri {
                 for occ in d.uses {
-                    if span.contains(occ.span.lo) {
+                    if !occ.shorthand && span.contains(occ.span.lo) {
                         styles.insert(occ.span.lo, lsp_symbol_style(be.defs[occ.symbol.row], occ))
                     }
                 }

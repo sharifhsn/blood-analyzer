@@ -14,7 +14,9 @@ priv fn lsp_renameable(be: LspBackend, doc: blood.lsp.OpenDoc, offset: u64) -> O
     if d.is_upstream_std || !d.has_span || hit.span.hi > doc.text.len() { return .None }
     let word = doc.text[hit.span.lo..hit.span.hi]
     if !lsp_plain_name(word) { return .None }
-    if hit.symbol.local is .None {
+    if hit.symbol.field is .Some {
+        if d.tag != "struct" || !d.members.any(|pair| pair.0 == word) { return .None }
+    } else if hit.symbol.local is .None {
         if d.tag != "fn" && d.tag != "const" && d.tag != "struct" && d.tag != "enum" { return .None }
         if word == "main" || be.entry_names.contains_str(d.display) || defs_last_segment(d.display) != word { return .None }
     }
@@ -46,12 +48,17 @@ priv fn lsp_rename(
     if old == new_name { return .Renamed(blood.lsp.WorkspaceEdit { changes }) }
     let groups = Map.new<str, Vec<blood.lsp.ByteSpan>>()
     let target = be.defs[hit.symbol.row]
+    let shorthand = Set.new<(str, u64)>()
+    if hit.symbol.field is .Some && target.members.any(|pair| pair.0 == new_name) {
+        return .Refused("That field already exists.")
+    }
     for d in be.defs {
         if hit.symbol.local is .Some(_) && d.def_index != hit.symbol.row { continue }
-        if hit.symbol.local is .None && d.container_name == target.container_name && defs_last_segment(d.display) == new_name {
+        if hit.symbol.local is .None && hit.symbol.field is .None && d.container_name == target.container_name && defs_last_segment(d.display) == new_name {
             return .Refused("That name is already defined in this namespace.")
         }
         for occ in d.uses {
+            if occ.shorthand { let _ = shorthand.insert((d.path.clone(), occ.span.lo)) }
             if occ.symbol == hit.symbol { groups.push_entry<str, blood.lsp.ByteSpan>(d.path.clone(), occ.span) }
         }
     }
@@ -77,9 +84,15 @@ priv fn lsp_rename(
             if span.lo < at || span.hi > text.len() || !text.is_char_boundary(span.lo) || !text.is_char_boundary(span.hi) ||
                 text[span.lo..span.hi] != old { return .Refused("Reference text changed or overlaps another edit.") }
             updated.push(text[at..span.lo])
-            checks.push((uri.clone(), updated.len()))
-            updated.push(new_name)
-            edits.push(blood.lsp.TextEdit { range: span.to_range(index, text, be.encoding), new_text: new_name.clone() })
+            // `Point { width }` refers to both a field and a local. Only
+            // expand the side that changes and rebind the resulting token.
+            let shared = !shorthand.is_empty() && shorthand.contains((path.clone(), span.lo))
+            let label = shared && hit.symbol.field is .Some
+            let replacement = if label { "$new_name: $old" } else if shared { "$old: $new_name" } else { new_name.clone() }
+            let delta = if shared && !label { old.len() + 2 } else { 0u64 }
+            checks.push((uri.clone(), updated.len() + delta))
+            updated.push(replacement)
+            edits.push(blood.lsp.TextEdit { range: span.to_range(index, text, be.encoding), new_text: move replacement })
             last = span
             at = span.hi
         }
@@ -106,6 +119,10 @@ priv fn lsp_rename(
         resolved = .Some(occ.symbol)
     }
     let symbol = resolved ?? return .Refused("No rename targets.")
+    if hit.symbol.field is .Some && (symbol.field != hit.symbol.field ||
+        trial.defs[symbol.row].display != target.display || trial.defs[symbol.row].path != target.path) {
+        return .Refused("The changed references do not resolve to the original field.")
+    }
     let seen = Set.new<str>()
     for d in trial.defs {
         for occ in d.uses {

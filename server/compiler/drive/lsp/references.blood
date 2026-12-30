@@ -6,6 +6,7 @@ namespace blood.drive;
 priv struct LspSymbol {
     priv row: u64
     priv local: Option<u32> = .None
+    priv field: Option<u64> = .None
 }
 
 @derive(Copy)
@@ -15,6 +16,7 @@ priv struct LspOccurrence {
     priv declaration: bool = false
     priv parameter: bool = false
     priv write: bool = false
+    priv shorthand: bool = false
     priv expr: Option<u32> = .None
 }
 
@@ -57,7 +59,7 @@ priv fn lsp_head_span(tokens: Vec<blood.LexToken>, base: u64, lo: u64, hi: u64, 
 priv fn lsp_occurrences(
     read: K2Read, i: u64, row: u64, row_to_out: Map<u64, u64>, kept: Vec<u64>,
     targets: Map<u32, u64>, base: u64, selection: blood.lsp.ByteSpan,
-    mut variants: Vec<LspVariant>, mut members: Vec<(str, LspField)>,
+    mut variants: Vec<LspVariant>, mut members: Vec<(str, LspField)>, mut dot_index: Option<K2DotIndex>,
 ) -> Vec<LspOccurrence> {
     let d = read.defs[i]
     let out: Vec<LspOccurrence> = []
@@ -119,12 +121,23 @@ priv fn lsp_occurrences(
         }
     }
 
+    // Keep a shorthand initializer's local first when a cursor points to
+    // the shared token. A query from the field still finds the same site.
+    lsp_index_field_uses(read, i, row_to_out, base, tokens, mut dot_index, mut out)
+
     // Parameter and type syntax has no expression id. Restrict type paths to
     // resolved named slots of this definition, rejecting ambiguous short names.
     let tree = parsed ?? return out
     for decl in tree.items {
         if decl.kind is .Struct | .Enum | .Impl | .Service | .Trait | .Layer {
             lsp_index_members(d, row, base, skip, tree, decl, src, mut members)
+        }
+        if decl.kind is .Struct && d.def.kind is .Struct { fields, .. } {
+            for (name, member) in members {
+                let n = k2_decl_field_index(fields, name) ?? continue
+                let symbol = LspSymbol { row, field: .Some(n) }
+                out.push(LspOccurrence { symbol, span: member.name_span, declaration: true })
+            }
         }
         if decl.kind is .Enum { variants = lsp_surface_variants(tree, decl, false) }
         if decl.kind is .Fn { params, .. } {
@@ -171,7 +184,7 @@ priv fn lsp_occurrence_at(be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> O
 /// A type path written in a signature or field, which has no expression of its own.
 priv fn lsp_type_use_at(be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Option<(u64, blood.lsp.ByteSpan)> {
     let hit = lsp_occurrence_at(be, doc, off) ?? return .None
-    if hit.declaration || hit.symbol.local is .Some(_) || hit.expr is .Some(_) { return .None }
+    if hit.declaration || hit.symbol.local is .Some || hit.symbol.field is .Some || hit.expr is .Some { return .None }
     .Some((hit.symbol.row, hit.span))
 }
 

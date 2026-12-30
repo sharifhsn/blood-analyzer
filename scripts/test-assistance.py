@@ -435,6 +435,63 @@ def rewrites(ws):
     print('ok compiler-planned arena and collection rewrites, and owned-result exclusion')
 
 
+def field_uses(ws):
+    text = """namespace demo
+pub struct Size { pub width: u64, pub height: u64 }
+pub struct Other { pub width: u64 }
+pub struct Card { pub size: Size }
+pub fn make(width: u64) -> Size { Size { width, height: 1 } }
+pub fn read(card: Card) -> u64 { card.size.width }
+pub fn other(v: Other) -> u64 { v.width }
+pub fn inc(mut v: Size) { v.width += 1 }
+pub fn total(x: u64) -> u64 { make(x).width }
+pub fn explicit() -> Size { Size { width: 3, height: 0 } }
+"""
+    peer = 'namespace demo\npub fn more(p: Size) -> u64 { p.width }\n'
+    f = ws.c.root / 'extra.blood'
+    f.write_text(peer)
+    try:
+        ws.change(text)
+        assert not ws.errors(), ws.errors()
+        decl = text.index('width:')
+        def refs(at):
+            answer = ws.query('references', at, context={'includeDeclaration': True})
+            return sorted((Path(r['uri']).name, r['range']['start']['line'], r['range']['start']['character'])
+                          for r in answer)
+        wanted = [('extra.blood', 1, peer.splitlines()[1].index('width'))]
+        for line in [1, 4, 5, 7, 8, 9]:
+            wanted.append(('main.blood', line, text.splitlines()[line].rindex('width')))
+        for at in [decl, text.index('size.width')+5, text.index('v.width +=')+2, text.index('make(x).width')+8]:
+            assert refs(at) == wanted, (at, refs(at), wanted)
+        assert len(refs(text.index('v.width }')+2)) == 2
+        assert len(refs(text.index('width, height'))) == 2
+        highlights = ws.query('documentHighlight', decl+1)
+        assert len(highlights) == 6 and any(h['range']['start']['line'] == 7 and h['kind'] == 3 for h in highlights)
+        assert ws.query('prepareRename', decl+1) == dict(start=ws.pos(decl), end=ws.pos(decl+5))
+        edits = ws.query('rename', decl+1, newName='columns')['changes']
+        assert set(edits) == {ws.c.doc['uri'], f.as_uri()}
+        main = ws.edit(edits[ws.c.doc['uri']])
+        assert 'Size { columns: width, height: 1 }' in main and 'make(width: u64)' in main
+        assert 'v.width }' in main and 'card.size.columns' in main and 'make(x).columns' in main
+        assert 'pub columns: u64' in main and 'Size { columns: 3' in main
+        assert len(edits[f.as_uri()]) == 1 and edits[f.as_uri()][0]['newText'] == 'columns'
+        local = ws.query('rename', text.index('make(width')+5, newName='amount')['changes']
+        changed = ws.edit(local[ws.c.doc['uri']])
+        assert 'make(amount: u64)' in changed and 'Size { width: amount,' in changed
+        try:
+            ws.query('rename', decl, newName='height')
+            raise AssertionError('accepted field collision')
+        except RuntimeError as exc:
+            assert exc.args[0][1]['code'] == -32803
+        ws.change(main)
+        f.write_text(peer.replace('.width', '.columns'))
+        ws.change(main + '\n')
+        assert not ws.errors(), ws.errors()
+        print('ok field identity, shorthand expansion, highlights, collision checks and cross-file rename')
+    finally:
+        f.unlink()
+
+
 def snapshot(root):
     return {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file()}
 
@@ -457,6 +514,7 @@ def run(server, encoding):
             symbols(ws)
             repairs(ws)
             rewrites(ws)
+            field_uses(ws)
         with Client(server, root) as c:
             snippets(Workspace(c, encoding, snippets=True))
         with Client(server, root) as c:

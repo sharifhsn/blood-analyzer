@@ -820,6 +820,7 @@ priv fn lsp_index_from_read(
     let pkg_by_rel: Map<str, str> = Map.new()
     let type_resolver = lsp_type_resolver_new()
     let sig_scratch = blood.parse_scratch_new()
+    let dot_index = std.mem.take(mut read.dot_index)
 
     for out_idx in 0u64..kept_rows.len() {
         let i = kept_rows[out_idx]
@@ -933,7 +934,7 @@ priv fn lsp_index_from_read(
         let variants: Vec<LspVariant> = []
         let members: Vec<(str, LspField)> = []
         if has_span && d.loaded {
-            uses = lsp_occurrences(read, i, out_idx, row_to_out, kept_rows, expr_targets, item_file_lo, sel_span, mut variants, mut members)
+            uses = lsp_occurrences(read, i, out_idx, row_to_out, kept_rows, expr_targets, item_file_lo, sel_span, mut variants, mut members, mut dot_index)
         }
         let params: Vec<LspParam> = if d.tag == "fn" { lsp_params(sig) } else { [] }
         defs.push(LspDefInfo {
@@ -962,6 +963,8 @@ priv fn lsp_index_from_read(
             container_name: container,
         })
     }
+
+    read.dot_index = move dot_index
 
     // Build a fresh `SnapshotStore` and per-document navigation index so no stale aliased URI
     // keeps old `def_index` or local-binding entries.
