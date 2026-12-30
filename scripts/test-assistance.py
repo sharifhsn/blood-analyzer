@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Edit a two-namespace Blood package through stdio and check the editor's actual edits."""
+import argparse
+import hashlib
+from pathlib import Path
+import signal
+import tempfile
+
+from client import Client, fixture
+
+ROOT = Path(__file__).resolve().parents[1]
+TYPES = """namespace demo
+pub struct Size { pub width: u64, pub height: u64 }
+pub struct Panel { pub title: str, pub size: Size, pub active: bool }
+pub enum State { Pending, Done(u64), Failed { why: str } }
+pub fn Panel.new(move title: str) -> Panel { Panel { title, size: Size { width: 5, height: 10 }, active: true } }
+pub fn Panel.is_active(p: Panel) -> bool { p.active }
+pub fn Panel.make_label(p: Panel) -> str { p.title.clone() }
+pub fn Panel.height(p: Panel) -> u64 { p.size.height }
+pub fn set_width(mut panel: Panel, width: u64) { panel.size.width = width }
+pub fn label(title: str) -> str { title.clone() }
+pub fn done() -> State { .Done(5) }
+"""
+PEER = """namespace extra.tools
+pub fn nice_label() -> str { "nice" }
+priv fn nice_secret() -> str { "" }
+pub fn capped(n: u64) -> u64 requires n < 10 { n }
+"""
+HEAD = TYPES + """
+pub fn edit(mut panel: Panel, count: u64, title: str, ok: bool) -> u64 {
+    let page = count + 1
+    let state = done()
+    let _ = state
+    let _ = page
+    let _ = title
+    let _ = ok
+    let _ = panel.active
+    """
+END = "\n}\n"
+CLEAN = HEAD + "count" + END
+
+
+class Workspace:
+    def __init__(self, client, encoding, snippets=False):
+        self.c = client
+        self.codec = 'utf-8' if encoding == 'utf-8' else 'utf-16-le'
+        self.unit = 1 if encoding == 'utf-8' else 2
+        self.text = CLEAN
+        caps = {'general': {'positionEncodings': [encoding]},
+                'textDocument': {'publishDiagnostics': {'relatedInformation': True}}}
+        if snippets:
+            caps['textDocument']['completion'] = {'completionItem': {'snippetSupport': True}}
+        self.c.start(CLEAN, caps)
+        assert self.c.cap['positionEncoding'] == encoding
+
+    def pos(self, at):
+        line = self.text.count('\n', 0, at)
+        start = self.text.rfind('\n', 0, at) + 1
+        return dict(line=line, character=len(self.text[start:at].encode(self.codec)) // self.unit)
+
+    def offset(self, pos):
+        lines = self.text.split('\n')
+        line, count = pos['line'], pos['character'] * self.unit
+        raw = lines[line].encode(self.codec)
+        assert count <= len(raw)
+        return sum(len(s) + 1 for s in lines[:line]) + len(raw[:count].decode(self.codec))
+
+    def change(self, text):
+        self.text = text
+        self.c.change(text)
+
+    def query(self, method, at, **extra):
+        p = self.pos(at)
+        return self.c.query(method, p['line'], p['character'], **extra)
+
+    def edit(self, edits):
+        out = self.text
+        limit = len(out)
+        for e in sorted(edits, key=lambda e: self.offset(e['range']['start']), reverse=True):
+            lo, hi = (self.offset(e['range'][k]) for k in ('start', 'end'))
+            assert 0 <= lo <= hi <= limit, e
+            out = out[:lo] + e['newText'] + out[hi:]
+            limit = lo
+        return out
+
+    def errors(self):
+        self.query('hover', 0)
+        for msg in reversed(self.c.out):
+            if msg['uri'] == self.c.doc['uri']:
+                return [d for d in msg['diagnostics'] if d['severity'] == 1]
+        return []
+
+    def actions(self, at, only):
+        pos = self.pos(at)
+        return self.c.ask('textDocument/codeAction', dict(
+            textDocument=self.c.doc, range=dict(start=pos, end=pos),
+            context=dict(diagnostics=[], only=[only]))) or []
+
+    def hints(self):
+        return self.c.ask('textDocument/inlayHint', dict(
+            textDocument=self.c.doc,
+            range=dict(start=self.pos(0), end=self.pos(len(self.text))))) or []
+
+    def complete(self, body, head=HEAD, end=END):
+        left, right = body.split('|')
+        self.change(head + left + right + end)
+        rows = self.query('completion', len(head + left), context={'triggerKind': 1}) or []
+        if isinstance(rows, dict):
+            rows = rows['items']
+        keys = [row['sortText'] for row in rows]
+        assert keys == sorted(keys), body
+        by_name = {i['label']: i for i in rows}
+        assert len(rows) == len(by_name), body
+        return by_name
+
+
+def ranking(ws):
+    complete = ws.complete
+    for text, want in [('if |', 'ok'), ('let caption: str = |', 'title'),
+                       ('let width: u64 = |', 'page'), ('if panel.|', 'active')]:
+        names = list(complete(text))
+        assert names and names[0] == want, (text, names[:12])
+    assert complete('set_wi|')['set_width']['textEdit']['newText'] == 'set_width'
+    names = list(complete('set_width(mut panel, |'))
+    assert set(names[:2]) == {'page', 'count'}, names[:8]
+    names = complete('set_width(mut panel, panel.|')
+    assert next(iter(names)) == 'height', list(names)
+    assert 'push_bytes' not in complete('let values: Vec<str> = []\n    values.|')
+    assert 'push_bytes' in complete('let values: Vec<u8> = []\n    values.|')
+    assert 'new' not in complete('panel.|') and 'new' in complete('Panel.|')
+    assert 'make_label' in complete('panel.ML|')
+    assert 'is_active' in complete('panel.ia|')
+    assert not complete('// panel.|') and not complete('"panel.|"')
+    assert not complete('if false { let hidden = 1; () }\n    hid|')
+    assert list(complete('panel.size.wi|')) == ['width']
+    assert set(complete('let x: State = .|')) == {'Pending', 'Done', 'Failed'}
+    assert set(complete('match state {\n        .Pending => 0\n        .|', end='')) == {'Done', 'Failed'}
+    assert 'Pending' in complete('match state {\n        .Pending if ok => 0\n        .|', end='')
+    values = complete('Panel { title, |')
+    assert set(values) == {'size', 'active'}, list(values)
+    assert values['size']['textEdit']['newText'] == 'size: '
+    assert complete('Panel { ti|')['title']['textEdit']['newText'] == 'title'
+    assert {'Vec', 'Option', 'Panel', 'u64'} <= set(complete('let value: |'))
+    assert 'tools' in complete('extra.|')
+    assert 'text' in complete('std.|')
+    items = complete('let _ = "🎨"; let _ = nic|xyz(); count')
+    assert 'extra.tools.nice_secret' not in items
+    edit = items['extra.tools.nice_label']['textEdit']
+    changed = ws.edit([edit])
+    assert 'let _ = extra.tools.nice_label(); count' in changed
+    ws.change(changed)
+    assert not ws.errors(), ws.errors()
+    strings = complete('title.|')
+    assert {'len', 'split', 'trim'} <= set(strings)
+    assert not {'Ascii', 'Builder', 'join', 'from_utf8'}.intersection(strings), list(strings)
+    print('ok ordered completion, scope, receivers, types, missing fields and variants')
+
+
+def holes(ws):
+    head = TYPES + '\npub fn read(count: u64, other: str) -> u64 {\n    '
+    body = 'let width = count + 1; let _ = "🎨"; $todo'
+    rows = ws.complete(body + '|', head)
+    assert list(rows) == ['width', 'count'], rows
+    hole = ws.text.index('$todo')
+    hover = ws.query('hover', hole + 1)
+    assert '$todo: u64' in hover['contents']['value'] and '`width`' in hover['contents']['value'], hover
+    assert hover['range'] == {'start': ws.pos(hole), 'end': ws.pos(hole + 5)}
+    hints = [h for h in ws.hints() if h['position'] == ws.pos(hole+5)]
+    assert len(hints) == 1 and hints[0]['label'] == ': u64' and not hints[0].get('textEdits')
+    actions = ws.actions(hole, 'quickfix')
+    assert {a['title'] for a in actions} == {'Use width', 'Use count'}, actions
+    assert not ws.actions(hole, 'source.fixAll.blood')
+    changed = ws.edit([rows['width']['textEdit']])
+    assert ws.edit(actions[0]['edit']['changes'][ws.c.doc['uri']]) == changed
+    assert changed == ws.text.replace('$todo', 'width')
+    ws.change(changed)
+    assert not ws.errors()
+    assert not ws.complete('let count = "hidden"; $todo|', head)
+    rows = ws.complete('let v: str = $text; let _ = v; $total|: u64', head)
+    assert list(rows) == ['count']
+    assert ws.edit([rows['count']['textEdit']]) == ws.text.replace('$total: u64', 'count')
+    at = ws.text.index('$text')
+    first = ws.query('completion', at+3, context={'triggerKind': 1})
+    assert [r['label'] for r in first] == ['other'], first
+    assert not ws.complete('let x = $unknown|; count', head)
+    assert not ws.complete('let _ = "$todo|"; count', head)
+    # A read parameter has the right type but cannot be given away.
+    ws.change('namespace demo\npub fn own(name: str) -> str { $value }\n')
+    assert not ws.actions(ws.text.index('$value'), 'quickfix')
+    print('ok typed holes, shadowing, explicit annotations and invalidation')
+
+
+def inferred(ws):
+    ws.change('namespace demo\npub fn next(id: u64) -> u64 { let page = id + 1; page }\n')
+    index = ws.text.index('page')
+    hints = [h for h in ws.hints() if h['kind'] == 1]
+    assert len(hints) == 1 and hints[0]['position'] == ws.pos(index+4), hints
+    hint = hints[0]
+    assert hint['tooltip'] == 'Inferred type'
+    after = ws.edit(hint['textEdits'])
+    assert 'let page: u64 = id' in after, after
+    for at in (index, ws.text.rindex('page')):
+        actions = ws.actions(at, 'refactor.rewrite')
+        assert [a['title'] for a in actions] == ['Add type to page']
+        assert ws.edit(actions[0]['edit']['changes'][ws.c.doc['uri']]) == after
+        assert not ws.actions(at, 'quickfix')
+    ws.change(after)
+    assert not ws.errors()
+    assert not ws.actions(index, 'refactor')
+    assert not [h for h in ws.hints() if h['kind'] == 1]
+    print('ok inlay edits, type refactoring and code action filters')
+
+
+def access(ws):
+    source = TYPES + """pub struct Wrap<T> { pub inner: T }
+pub struct Hidden { priv secret: Size }
+pub fn grow(mut wrap: Wrap<Panel>) { wrap.inner.size.height += 1 }
+pub fn hide(mut h: Hidden) { h.secret.width = 10 }
+pub fn name(p: Panel) -> view str from { p } { p.title }
+pub fn use_it(mut box: Panel) {
+    set_width(mut box, 7)
+    let title = name(box)
+    let _ = title
+}
+"""
+    def hover(phrase):
+        at = ws.text.index(phrase) + 1
+        return ws.query('hover', at)['contents']['value']
+    ws.change(source)
+    assert not ws.errors(), ws.errors()
+    assert '**May change** `panel.size.width`' in hover('set_width(mut panel')
+    assert '**May change** `wrap.inner.size.height`' in hover('grow(mut wrap')
+    assert 'secret' not in hover('hide(mut h')
+    assert '**May change** `box.size.width`' in hover('set_width(mut box')
+    assert '**Result may borrow** `box`' in hover('name(box)')
+    changed = source.replace('panel.size.width = width', 'panel.size.height = width')
+    ws.change(changed)
+    updated = hover('set_width(mut box')
+    assert 'box.size.height' in updated and 'box.size.width' not in updated
+    ws.change(changed.replace('panel.size.height = width', 'panel.size.height = true'))
+    assert any(d['code'] == 'type_mismatch' for d in ws.errors())
+    assert '**May change**' not in hover('set_width(mut box')
+    print('ok nested paths, substitutions, private fields, call effects and invalidation')
+
+
+def snippets(ws):
+    for body, name, snippet in [
+            ('set_wi|', 'set_width', 'set_width(mut ${1:panel}, ${2:width})$0'),
+            ('panel.make_l|', 'make_label', 'make_label()$0'),
+            ('Panel.ne|', 'new', 'new(move ${1:title})$0'),
+            ('don|', 'done', 'done()$0')]:
+        item = ws.complete(body)[name]
+        assert item.get('insertTextFormat') == 2 and item['textEdit']['newText'] == snippet, item
+    for after in ['(mut panel, 0)', ' (mut panel, 0)', '<u64>()']:
+        item = ws.complete('set_wi|' + after)['set_width']
+        assert item['textEdit']['newText'] == 'set_width' and 'insertTextFormat' not in item
+    print('ok capability-gated snippets, mut and move, receiver and existing arguments')
+
+
+def links(ws):
+    use = """namespace demo
+pub fn take(move s: str) -> str { s }
+pub fn wrong() -> str {
+    let label = "test"
+    let _ = "🌱"; let value = take(move label)
+    let _ = value
+    label
+}
+"""
+    for shift in ['', '// Shift\r\n']:
+        ws.change(shift + use)
+        errors = ws.errors()
+        assert len(errors) == 1 and errors[0]['code'] == 'use_after_move', errors
+        info = errors[0]['relatedInformation']
+        site = ws.text.index('label)')
+        assert any(i['location']['uri'] == ws.c.doc['uri'] and
+                   i['location']['range']['start'] == ws.pos(site) and
+                   'moved' in i['message'] for i in info), info
+    ws.change('namespace demo\npub fn caller() -> u64 { extra.tools.capped(99) }\n')
+    error, = ws.errors()
+    assert error['code'] == 'contract_violation_static'
+    link, = error['relatedInformation']
+    assert link['location']['uri'] == (ws.c.root / 'peer.blood').as_uri()
+    assert link['location']['range']['start'] == {'line': 3, 'character': 7}
+    ws.change(ws.text.replace('99', '3'))
+    assert not ws.errors()
+    print('ok ownership causes, moved ranges and cross-file contracts')
+
+
+def snapshot(root):
+    return {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file()}
+
+
+def run(server, encoding):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        fixture(root, CLEAN)
+        (root / 'peer.blood').write_text(PEER)
+        before = snapshot(root)
+        with Client(server, root) as c:
+            ws = Workspace(c, encoding)
+            assert not ws.errors(), ws.errors()
+            ranking(ws)
+            holes(ws)
+            inferred(ws)
+            access(ws)
+            links(ws)
+        with Client(server, root) as c:
+            snippets(Workspace(c, encoding, snippets=True))
+        assert snapshot(root) == before
+        print('ok', encoding, 'unchanged workspace')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--server', type=Path, default=ROOT / 'local/dev/blood')
+    parser.add_argument('--encoding', choices=['utf-16', 'utf-8'])
+    args = parser.parse_args()
+    print('server', hashlib.sha256(args.server.read_bytes()).hexdigest())
+    for encoding in [args.encoding] if args.encoding else ['utf-16', 'utf-8']:
+        signal.alarm(300)
+        run(args.server.resolve(), encoding)

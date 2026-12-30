@@ -1,0 +1,92 @@
+/// Project the compiler's hole context onto the exact live source. No
+/// parsing of rendered diagnostic text, and no speculative checks on scroll.
+namespace blood.drive
+
+priv struct LspHole {
+    priv span: blood.lsp.ByteSpan
+    priv ty: str
+    priv fits: Vec<str>
+}
+
+/// Scope is outermost first. A shadowing binding of the wrong type
+/// still hides an outer binding of the right type.
+priv fn lsp_hole_fits(d: blood.Diag, names: blood.drive_core.SlotNames, ty: str) -> Vec<str> {
+    let locals = blood.diag.hole_locals(d, names)
+    let seen = Set.new<str>()
+    let fits: Vec<str> = []
+    let i = locals.len()
+    while i > 0 {
+        i -= 1
+        let candidate = locals[i]
+        if !seen.insert(candidate.name.clone()) || candidate.ty != ty { continue }
+        if candidate.name == "_" || !lsp_plain_name(candidate.name) { continue }
+        fits.push(candidate.name.clone())
+    }
+    fits
+}
+
+/// A single failed definition can carry several independent holes. Join
+/// by source span, never by name, occurrence order or diagnostic wording.
+priv fn lsp_record_holes(
+    mut holes: Map<str, Vec<LspHole>>, issue: blood.query.QueryIssue, context: Option<blood.diag.DiagSpanContext>,
+    doc: blood.lsp.OpenDoc, recovery: LspRecovery, path: str,
+) {
+    let ctx = context ?? return
+    let names = blood.diag.ctx_names(context)
+    let groups = lsp_issue_groups(issue) ?? return
+    for f in groups {
+        let .Rejected { diags } = f.why else { continue }
+        for d in diags {
+            if !(d.code is .TypedHole) || d.args.len() < 2 { continue }
+            let file = blood.diag.resolve_ctx_file_span(ctx, d.site, f.item) ?? continue
+            let lo = (file.byte_lo ?? continue).to_u64()
+            let hi = (file.byte_hi ?? continue).to_u64()
+            if lo >= hi || hi > doc.text.len() || doc.text.byte(lo) != '$' || !doc.text.is_char_boundary(hi) { continue }
+            if recovery.gaps.get_view_str(path) is .Some(gaps) &&
+                gaps.any(|gap| gap.lo.to_u64() < hi && gap.hi.to_u64() > lo) { continue }
+            let ty = blood.diag.hole_arg_text(d.args[1], names)
+            if ty == "" || ty.contains("?") || ty.contains("#") { continue }
+            let span = blood.lsp.ByteSpan.new(lo, hi)
+            let fits = lsp_hole_fits(d, names, ty)
+            holes.push_entry<str, LspHole>(doc.uri.clone(), LspHole { span, ty, fits })
+        }
+    }
+}
+
+priv fn lsp_hole_at(be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Option<LspHole> {
+    if !be.current_index { return .None }
+    let snap = be.snapshots.entries.get_view_str(doc.uri) ?? return .None
+    if snap.version != doc.version || snap.text != doc.text { return .None }
+    let holes = be.holes.get_view_str(doc.uri) ?? return .None
+    for hole in holes.view_of() { if hole.span.touches(off) { return .Some(hole.clone()) } }
+    .None
+}
+
+priv fn lsp_hole_hover(be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Option<blood.lsp.Hover> {
+    let hole = lsp_hole_at(be, doc, off) ?? return .None
+    if !hole.span.contains(off) { return .None }
+    let name = doc.text[hole.span.lo..hole.span.hi]
+    let title = if name.contains(":") { name.clone() } else { "$name: ${hole.ty}" }
+    let note = ""
+    if !hole.fits.is_empty() {
+        let fits = std.text.join(["`$n`" for n in hole.fits], ", ")
+        note.push("**In scope with this type** $fits")
+    }
+    blood.lsp.build_hover(title, "", note, .Some(hole.span), doc.index, doc.text, be.encoding)
+}
+
+priv fn lsp_hole_completions(
+    doc: blood.lsp.OpenDoc, hole: LspHole, enc: blood.lsp.PositionEncoding,
+) -> Vec<blood.lsp.CompletionItem> {
+    let range = hole.span.to_range(doc.index, doc.text, enc)
+    if range.start.line != range.end.line { return [] }
+    let token = doc.text[hole.span.lo..hole.span.hi]
+    let s = LspSuggestions { prefix: "", replace: .Some(range) }
+    for i in 0..hole.fits.len() {
+        let name = hole.fits[i]
+        let n = s.items.len()
+        lsp_suggest(mut s, name, 6, hole.ty, "", true, i)
+        if n < s.items.len() { s.items[n].filter_text = "$token $name" }
+    }
+    lsp_sorted(move s)
+}

@@ -312,7 +312,9 @@ priv fn lsp_argument_hints(
             if lsp_hint_is_noise(doc.text[occ.span.lo..occ.span.hi], name, doc.text[lo..hi], written == 1) { continue }
             if !seen.insert(lo) { continue }
             let position = doc.index.offset_to_position(doc.text, lo, be.encoding)
-            hints.push(blood.lsp.InlayHint { position, label: "$name: ", kind: 2 })
+            hints.push(blood.lsp.InlayHint {
+                position, label: "$name: ", kind: 2, tooltip: .Some(params[i].label.clone()),
+            })
         }
     }
 }

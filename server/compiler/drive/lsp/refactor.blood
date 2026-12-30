@@ -1,0 +1,81 @@
+/// Refactors and checked alternatives share the current read-only overlay.
+/// This never writes to an editor document or the project store.
+namespace blood.drive
+
+priv fn lsp_trial_backend(be: LspBackend) -> LspBackend {
+    let trial = lsp_backend_new(be.cfg.clone())
+    trial.client_root = be.client_root.clone()
+    trial.roots_ready = true
+    trial.encoding = be.encoding
+    trial.open_docs = be.open_docs.clone()
+    trial
+}
+
+priv fn lsp_accepts_edit(
+    mut trial: LspBackend, doc: blood.lsp.OpenDoc, span: blood.lsp.ByteSpan, replacement: str,
+) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Process } {
+    let text = doc.text[0..span.lo].clone()
+    text.push(replacement)
+    text.push(doc.text[span.hi..doc.text.len()])
+    let next = blood.lsp.OpenDoc {
+        uri: doc.uri.clone(), language_id: doc.language_id.clone(), version: doc.version,
+        index: blood.lsp.LineIndex.build(text), text: move text,
+    }
+    let reply = lsp_backend_handle(mut trial, .DidChange { doc: move next })
+    reply is .Diagnostics && trial.current_index && !lsp_has_errors(trial)
+}
+
+/// The hole's type alone cannot prove a variable is still available to
+/// move or borrow. Check the actual replacement before offering a fix.
+priv fn lsp_checked_fills(
+    be: LspBackend, doc: blood.lsp.OpenDoc, range: blood.lsp.Range,
+) -> Vec<blood.lsp.CodeAction> needs { std.os.Libc, std.sys.Fs, std.sys.Process } {
+    if be.holes.is_empty() || !be.current_index { return [] }
+    let at = blood.lsp.range_to_span(doc.index, doc.text, range, be.encoding)
+    let hole = lsp_hole_at(be, doc, at.lo) ?? return []
+    if at.hi > hole.span.hi || hole.fits.is_empty() { return [] }
+    let rows = be.diagnostics.get_view_str(doc.uri) ?? return []
+    let target = hole.span.to_range(doc.index, doc.text, be.encoding)
+    let diag = for d in rows.view_of() {
+        if d.code == .Some("typed_hole") && d.range == target { break d.clone() }
+    } else { return [] }
+    // A whole-program check cannot establish this edit while a second
+    // error is outstanding. Type-compatible completion remains available.
+    for uri in be.diagnostics.keys_view() {
+        for d in (be.diagnostics.get_view_str(uri) ?? continue).view_of() {
+            if d.severity == .Some(blood.lsp.DIAG_ERROR) && (uri != doc.uri || d.range != target) { return [] }
+        }
+    }
+    let out: Vec<blood.lsp.CodeAction> = []
+    let trial = lsp_trial_backend(be)
+    defer lsp_backend_close(mut trial)
+    for i in 0..std.num.min<u64>(hole.fits.len(), 3) {
+        let name = hole.fits[i]
+        if lsp_accepts_edit(mut trial, doc, hole.span, name) {
+            out.push(lsp_one_fix(doc, diag, "Use $name", hole.span, name, be.encoding))
+        }
+    }
+    out
+}
+
+/// Explicit types use the exact spelled type from the checked CFG.
+/// Expression, pattern and parameter bindings do not all accept annotations.
+/// Only the existing implicit `let` inlay carries an edit.
+priv fn lsp_type_refactor(
+    be: LspBackend, doc: blood.lsp.OpenDoc, range: blood.lsp.Range,
+) -> Option<blood.lsp.CodeAction> {
+    let span = blood.lsp.range_to_span(doc.index, doc.text, range, be.encoding)
+    let (hit, decl) = lsp_local_at(be, doc, span.lo) ?? return .None
+    if span.hi > hit.span.hi || decl.parameter || decl.expr is .None { return .None }
+    let pos = doc.index.offset_to_position(doc.text, decl.span.hi, be.encoding)
+    let hints = be.inlay_hints.get_view_str(doc.uri) ?? return .None
+    let at = lsp_hint_lower_bound(hints.view_of(), pos)
+    if at >= hints.len() || hints[at].position != pos || hints[at].text_edits.is_empty() { return .None }
+    let changes = Map.new<str, Vec<blood.lsp.TextEdit>>()
+    changes.insert(doc.uri.clone(), hints[at].text_edits.clone())
+    let name = doc.text[decl.span.lo..decl.span.hi]
+    .Some(blood.lsp.CodeAction {
+        title: "Add type to $name", kind: "refactor.rewrite", diagnostics: [],
+        edit: blood.lsp.WorkspaceEdit { changes },
+    })
+}

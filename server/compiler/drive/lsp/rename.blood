@@ -56,12 +56,8 @@ priv fn lsp_rename(
         }
     }
 
-    let trial = lsp_backend_new(be.cfg.clone())
+    let trial = lsp_trial_backend(be)
     defer lsp_backend_close(mut trial)
-    trial.client_root = be.client_root.clone()
-    trial.roots_ready = true
-    trial.encoding = be.encoding
-    trial.open_docs = be.open_docs.clone()
     let cache = Map.new<str, (str, blood.lsp.LineIndex)>()
     let checks: Vec<(str, u64)> = []
     for path in groups.keys_view() {

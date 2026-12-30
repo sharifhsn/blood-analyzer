@@ -234,16 +234,29 @@ pub struct CompletionItem {
     pub label: str,
     pub kind: u32,
     pub detail: str,
+    @std.Json(rename: "sortText", omit_empty: true) pub sort_text: str = "",
+    @std.Json(rename: "insertTextFormat", omit_empty: true) pub insert_text_format: Option<u32> = .None,
+    @std.Json(rename: "filterText", omit_empty: true) pub filter_text: str = "",
+    @std.Json(rename: "textEdit", omit_empty: true) pub text_edit: Option<TextEdit> = .None,
     @std.Json(omit_empty: true) pub documentation: Option<MarkupContent> = .None,
 }
 
-/// A virtual type or parameter label, without editing the buffer.
+/// Large lists are filtered anew by the server when the prefix changes.
+@derive(std.Json)
+priv struct CompletionList {
+    @std.Json(rename: "isIncomplete") priv is_incomplete: bool
+    priv items: Vec<CompletionItem>
+}
+
+/// Inlay text edits are applied only on explicit acceptance by the user.
 @derive(std.Json, std.Eq)
 pub struct InlayHint {
     pub position: Position,
     pub label: str,
     /// InlayHintKind.Type (1) or Parameter (2).
     pub kind: u32 = 1,
+    @std.Json(omit_empty: true) pub tooltip: Option<str> = .None,
+    @std.Json(rename: "textEdits", omit_empty: true) pub text_edits: Vec<TextEdit> = [],
 }
 
 @derive(std.Json, std.Eq)

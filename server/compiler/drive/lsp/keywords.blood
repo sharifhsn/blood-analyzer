@@ -179,7 +179,10 @@ priv fn lsp_symbol_hover(be: LspBackend, doc: blood.lsp.OpenDoc, tokens: Vec<blo
         if found.target is .Def { def_index } && def_index < be.defs.len() { target = .Some(def_index) }
     }
     let row = target ?? return .None
-    blood.lsp.build_hover(be.defs[row].sig, be.defs[row].doc, be.ownership.get_cloned(row) ?? "", .Some(span), doc.index, doc.text, be.encoding)
+    let note = if hit.expr_id is .Some(expr) && snap.text == doc.text && target == lsp_resolve_target(be, hit, false) {
+        be.call_access.get_cloned((hit.def_index, expr)) ?? be.ownership.get_cloned(row) ?? ""
+    } else { be.ownership.get_cloned(row) ?? "" }
+    blood.lsp.build_hover(be.defs[row].sig, be.defs[row].doc, note, .Some(span), doc.index, doc.text, be.encoding)
 }
 
 /// What a bracket holds, which decides the words that can come next.

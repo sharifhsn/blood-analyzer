@@ -1,0 +1,110 @@
+/// Expected types for unfinished expressions. Use the cursor tree and
+/// resolved signatures, without speculatively checking every suggestion.
+namespace blood.drive
+
+/// A call argument can be introduced by `mut` or `move`.
+priv fn lsp_argument_expected(
+    mut be: LspBackend, doc: blood.lsp.OpenDoc, at: u64,
+) -> LspExpected needs { std.sys.Fs } {
+    let help = lsp_signature_help(mut be, doc, at) ?? return LspExpected {}
+    let n = help.active_parameter.to_u64()
+    if help.signatures.is_empty() || n >= help.signatures[0].parameters.len() { return LspExpected {} }
+    let label = help.signatures[0].parameters[n].label
+    let colon = label.find(":") ?? return LspExpected {}
+    let parts = label[0..colon].trim().split(" ")
+    LspExpected { ty: lsp_param_type(label), name: parts[parts.len() - 1].clone() }
+}
+
+/// The tail expression of a block after let bindings, including `return v`.
+priv fn lsp_tail_at(tree: blood.Surface, body: blood.SurfaceExprId, start: u64) -> bool {
+    let id = body
+    loop {
+        let e = tree.exprs[id.index()]
+        match e.kind {
+            .Block { tail: .Some(next), .. } | .Let { body: next, .. } | .LetPat { body: next, .. }
+            | .Defer { body: next, .. } | .Errdefer { body: next, .. }
+            | .Return { value: .Some(next) } => id = next
+            _ => return e.span.lo.to_u64() == start
+        }
+    }
+}
+
+/// The expression being completed starts at `start`. In `if panel.is_|`
+/// this is the start of `panel`, so a bool field and predicate both rank high.
+priv fn lsp_expected_at(
+    mut be: LspBackend, doc: blood.lsp.OpenDoc, tree: blood.Surface, ns: str,
+    names: Map<str, str>, start: u64,
+) -> LspExpected needs { std.sys.Fs } {
+    let returns = false
+    for expr in tree.exprs {
+        if expr.span.lo.to_u64() > start || expr.span.hi.to_u64() <= start { continue }
+        match expr.kind {
+            .Let { name, ty: .Some(t), value, .. } => if tree.exprs[value.index()].span.lo.to_u64() == start {
+                return LspExpected { ty: lsp_type_name(tree, t), name: name.clone() }
+            }
+            .Assign { place, value } => if tree.exprs[value.index()].span.lo.to_u64() == start {
+                return LspExpected { ty: lsp_value_type(mut be, tree, ns, names, place, 0) }
+            }
+            .If { cond, .. } | .While { cond, .. } | .Assert { cond } => if tree.exprs[cond.index()].span.lo.to_u64() == start {
+                return LspExpected { ty: "bool" }
+            }
+            .Binary { op: .And | .Or, rhs, .. } => if tree.exprs[rhs.index()].span.lo.to_u64() == start {
+                return LspExpected { ty: "bool" }
+            }
+            .Call { args, .. } | .DotCall { args, .. } => for a in args {
+                if tree.exprs[a.value.index()].span.lo.to_u64() == start {
+                    return lsp_argument_expected(mut be, doc, start)
+                }
+            }
+            .Construct { head, fields, .. } => for f in fields {
+                if f.shorthand || tree.exprs[f.value.index()].span.lo.to_u64() != start { continue }
+                if tree.exprs[head.index()].kind is .Path { name } {
+                    return LspExpected { ty: lsp_field_type(be, tree, ns, name, f.name), name: f.name.clone() }
+                }
+            }
+            .Return { value: .Some(v) } => if tree.exprs[v.index()].span.lo.to_u64() == start { returns = true }
+            .Closure { .. } => return LspExpected {}
+            _ => ()
+        }
+    }
+    for item in tree.items {
+        if item.kind is .Fn { ret: .Some(ty), body, .. } && lsp_inside(tree, body, start)
+            && (returns || lsp_tail_at(tree, body, start)) {
+            return LspExpected { ty: lsp_type_name(tree, ty) }
+        }
+    }
+    LspExpected {}
+}
+
+/// Only unguarded patterns that cover the entire variant close it.
+/// A guard or a literal payload can still leave values to match.
+priv fn lsp_covered_variants(tree: blood.Surface, pat: blood.SurfacePatId, mut seen: Set<str>) {
+    match tree.pats[pat.index()].kind {
+        .Or { alts } => for a in alts { lsp_covered_variants(tree, a, mut seen) }
+        .Name { path } => if path.contains(".") { let _ = seen.insert(defs_last_segment(path)) }
+        .Variant { path, fields, .. } => {
+            for f in fields {
+                match tree.pats[f.pat.index()].kind {
+                    .Wildcard => ()
+                    .Name { path: n } if !n.contains(".") && !blood.pat_bare_name(n) => ()
+                    _ => return
+                }
+            }
+            let _ = seen.insert(defs_last_segment(path))
+        }
+        _ => ()
+    }
+}
+
+priv fn lsp_completed_arms(tree: blood.Surface, dot: u64, mut seen: Set<str>) {
+    for expr in tree.exprs {
+        let .Match { arms, .. } = expr.kind else { continue }
+        if !arms.any(|a| tree.pats[a.pat.index()].span.lo.to_u64() == dot) { continue }
+        for arm in arms {
+            if arm.guard is .None && tree.pats[arm.pat.index()].span.lo.to_u64() != dot {
+                lsp_covered_variants(tree, arm.pat, mut seen)
+            }
+        }
+        return
+    }
+}

@@ -77,7 +77,14 @@ priv fn lsp_cfg_hints(
         let label = lsp_hint_type(mut cs, mut cache, own, d, ty) ?? continue
         if inferred {
             let position = doc.index.offset_to_position(doc.text, offset, encoding)
-            hints.push(blood.lsp.InlayHint { position, label: ": $label" })
+            let edits: Vec<blood.lsp.TextEdit> = []
+            if !label.contains("#") && !label.contains("?") && !label.contains("\n") {
+                let range = blood.lsp.Range { start: position, end: position }
+                edits.push(blood.lsp.TextEdit { range, new_text: ": $label" })
+            }
+            hints.push(blood.lsp.InlayHint {
+                position, label: ": $label", tooltip: .Some("Inferred type"), text_edits: move edits,
+            })
         }
         types.insert((row, slot), LspLocalType { label, inferred, binder: local.binder })
         let _ = pending.remove(slot)
@@ -126,19 +133,34 @@ priv fn lsp_member_hints(
 priv fn lsp_collect_hints(
     be: LspBackend, mut cs: blood.query.QuerySession, read: K2Read,
     mut types: Map<(u64, u32), LspLocalType>, mut ownership: Map<u64, str>,
+    mut calls: Map<(u64, u32), str>,
 ) -> Map<str, Vec<blood.lsp.InlayHint>> needs { std.sys.Fs } {
     let out = Map.new<str, Vec<blood.lsp.InlayHint>>()
     let cache = QueryDiagNameCache {}
+    let facts = Map.new<u64, Option<LspAccess>>()
     for path in be.uri_by_rel.keys_view() {
         let uri = be.uri_by_rel.get_cloned_str(path) ?? continue
         let doc = be.open_docs.get_view_str(uri) ?? continue
         let rows = be.defs_by_path.get_view_str(path) ?? continue
         let hints: Vec<blood.lsp.InlayHint> = []
+        if be.holes.get_view_str(uri) is .Some(holes) {
+            for hole in holes.view_of() {
+                if doc.text[hole.span.lo..hole.span.hi].contains(":") { continue }
+                let position = doc.index.offset_to_position(doc.text, hole.span.hi, be.encoding)
+                hints.push(blood.lsp.InlayHint {
+                    position, label: ": ${hole.ty}", tooltip: .Some("Expected type"),
+                })
+            }
+        }
         for i in rows.view_of() {
             let row = read.by_id.get_cloned(be.defs[i].id) ?? continue
             if !lsp_damaged(be, path, be.defs[i].span.lo) {
-                let report = analyzer_ownership(mut cs, read, be.defs[i])
-                if report != "" { ownership.insert(i, move report) }
+                if !facts.contains(i) { facts.insert(i, analyzer_ownership(mut cs, read, be.defs[i])) }
+                if facts.get_view(i) is .Some(.Some(access)) {
+                    let report = lsp_access_note(access, [p.name.clone() for p in be.defs[i].params])
+                    if report != "" { ownership.insert(i, move report) }
+                }
+                lsp_call_access(be, mut cs, read, doc, row, be.defs[i], mut facts, mut calls)
             }
             lsp_argument_hints(be, read.defs[row], be.defs[i], doc, mut hints)
             lsp_member_hints(mut cs, mut cache, read.defs[row], be.defs[i], mut types, doc, be.encoding, mut hints)

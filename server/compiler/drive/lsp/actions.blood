@@ -186,7 +186,15 @@ priv fn lsp_editor_query(
         }
         .Rename { position, new_name } => lsp_rename(be, doc, doc.index.position_to_offset(doc.text, position, enc), new_name)
         .Tokens { range } => .Tokens(lsp_semantic_tokens(be, doc, range))
-        .Actions { range } => .Actions(lsp_actions(be, doc, range))
+        .Actions { range, quick, rewrite } => {
+            let items: Vec<blood.lsp.CodeAction> = []
+            if quick {
+                items = lsp_actions(be, doc, range)
+                items.append_move(lsp_checked_fills(be, doc, range))
+            }
+            if rewrite && lsp_type_refactor(be, doc, range) is .Some(action) { items.push(action) }
+            .Actions(move items)
+        }
         .FixAll => .Actions(lsp_fix_all(be, doc))
         .Format { range } => .Formatted(lsp_format(doc, range, enc))
     }

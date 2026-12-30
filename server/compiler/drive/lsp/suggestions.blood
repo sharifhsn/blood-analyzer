@@ -1,0 +1,99 @@
+/// Completion candidates specific to declarations, constructors and receivers.
+namespace blood.drive
+
+/// The first segment that follows `owner.`, or the root of a qualified name.
+priv fn lsp_child_namespace(mut s: LspSuggestions, owner: str, path: str) {
+    let start = if owner.is_empty() { 0u64 } else { owner.len() + 1 }
+    if path.len() <= start || (start > 0 && (!path.starts_with(owner) || path.byte(start - 1) != '.')) { return }
+    let end = path.find_from(".", start) ?? path.len()
+    let child = path[start..end].clone()
+    if child.is_empty() || defs_is_type_segment(child) { return }
+    lsp_suggest(mut s, child, 9, path[0..end].clone(), "")
+}
+
+priv fn lsp_suggest_types(be: LspBackend, mut s: LspSuggestions, ns: str, rel: str, pkg: str) {
+    for d in be.defs {
+        if d.is_upstream_std || !defs_is_type_tag(d.tag) || d.ns != ns { continue }
+        if d.private && d.path != rel && d.pkg != pkg { continue }
+        lsp_suggest(mut s, d.name, lsp_completion_kind(d.tag), d.sig, d.doc, d.path == rel)
+    }
+    lsp_suggest(mut s, "str", 22, "Built-in type", "")
+    for scalar in blood.codec.SCALARS { lsp_suggest(mut s, scalar.spell, 22, "Built-in type", "") }
+    for pair in blood.resolve.PRELUDE_ITEMS { lsp_suggest(mut s, pair.0, 7, pair.1, "") }
+    lsp_suggest(mut s, "std", 9, "std", "")
+}
+
+/// A dotted function can be a constructor, conversion, or module helper.
+/// Only offer it on a value if the first argument can be that receiver.
+priv fn lsp_accepts_receiver(owner: str, first: str) -> bool {
+    if first == "" { return false }
+    if first == "Self" || first == owner || first == defs_last_segment(owner) { return true }
+    if blood.resolve.prelude_companion_ns(first) is .Some(module) && owner == "std.$module" { return true }
+    false
+}
+
+priv fn lsp_receives(owner: str, params: Vec<LspParam>) -> bool {
+    !params.is_empty() && lsp_accepts_receiver(owner, lsp_param_type(params[0].label))
+}
+
+/// Suggest only absent fields in a literal. The synthetic shorthand is
+/// recognized by its offset so a real field called bloodCursor is harmless.
+priv fn lsp_literal_fields(
+    be: LspBackend, mut s: LspSuggestions, tree: blood.Surface, ns: str, start: u64, names: Map<str, str>,
+) -> bool needs { std.sys.Fs } {
+    for expr in tree.exprs {
+        if expr.span.lo.to_u64() > start || expr.span.hi.to_u64() <= start { continue }
+        let .Construct { head, fields, .. } = expr.kind else { continue }
+        let .Path { name: path } = tree.exprs[head.index()].kind else { continue }
+        let used = Set.new<str>()
+        let found = false
+        for f in fields {
+            if f.shorthand && tree.exprs[f.value.index()].span.lo.to_u64() == start { found = true }
+            else { let _ = used.insert(f.name.clone()) }
+        }
+        if !found { continue }
+        let row = lsp_type_row(be, "struct", ns, path) ?? return false
+        let d = be.defs[row]
+        if d.private && d.ns != ns { return true }
+        for (name, field) in lsp_type_members(be, row) {
+            if used.contains_str(name) || (field.private && d.ns != ns) { continue }
+            let same = names.get_cloned_str(name) is .Some(ty) && ty != "" && ty == field.head
+            let insert = if same { name.clone() } else { "$name: " }
+            lsp_suggest(mut s, name, 5, field.sig, field.doc, true, if same { 0 } else { 1 }, insert)
+        }
+        return true
+    }
+    false
+}
+
+/// Cross-namespace matches insert the full path. No import or other
+/// worktree edit is required. Keep identical leaves distinguishable.
+priv fn lsp_qualified_item(mut s: LspSuggestions, d: LspDefInfo) {
+    if d.private || d.is_upstream_std || !d.has_span || d.ns == "" || s.prefix.len() < 2 { return }
+    let kind = lsp_completion_kind(d.tag)
+    if kind == 0 || d.name.contains(".") || defs_is_type_segment(defs_last_segment(d.ns)) { return }
+    let quality = lsp_prefix_quality(d.name, s.prefix) ?? return
+    if quality > 2 || !s.seen.insert(d.display.clone()) { return }
+    let range = s.replace ?? return
+    s.items.push(blood.lsp.CompletionItem {
+        label: d.display.clone(), detail: d.sig.clone(), kind,
+        sort_text: "2$quality${d.display}", filter_text: d.name.clone(),
+        text_edit: .Some(blood.lsp.TextEdit { range, new_text: d.display.clone() }),
+    })
+}
+
+/// Only a mismatch between two known built-in types rules out a
+/// specialization. A type parameter or nested application is inconclusive.
+priv fn lsp_concrete_element(label: str) -> str {
+    let lt = label.find("<") ?? return ""
+    let gt = label.find_from(">", lt + 1) ?? return ""
+    let arg = label[lt + 1..gt].trim()
+    if lsp_builtin_type(arg) { arg } else { "" }
+}
+
+priv fn lsp_method_matches(owner: str, element: str, args: Vec<LspParam>) -> bool {
+    if !lsp_receives(owner, args) { return false }
+    if element == "" { return true }
+    let need = lsp_concrete_element(args[0].label)
+    need == "" || need == element
+}

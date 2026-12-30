@@ -8,6 +8,7 @@ priv struct LspField {
     priv head: str
     priv doc: str
     priv name_span: blood.lsp.ByteSpan
+    priv private: bool = false
     priv variant: bool = false
     priv method: bool = false
     /// The variant that holds a payload field.
@@ -43,7 +44,7 @@ priv fn lsp_type_members(be: LspBackend, row: u64) -> Vec<(str, LspField)> needs
             out.push((name.clone(), LspField {
                 owner: row, sig: member.sig.clone(), head: member.head.clone(),
                 doc: d.field_docs.get_cloned_str(name) ?? member.doc.clone(),
-                variant: member.variant, method: member.method, within: member.within.clone(),
+                private: member.private, variant: member.variant, method: member.method, within: member.within.clone(),
                 name_span: blood.lsp.ByteSpan.new(lo, lo + member.name_span.len()),
             }))
         }
@@ -60,7 +61,7 @@ priv fn lsp_written_field(tree: blood.Surface, f: blood.SurfaceField, src: str, 
     let vis = if f.private || within != "" { "" } else { "pub " }
     .Some(LspField {
         owner: 0, sig: "$vis${f.name}: $written", head: lsp_type_name(tree, f.ty), doc: "",
-        name_span, within: within.clone(),
+        name_span, private: f.private, within: within.clone(),
     })
 }
 
@@ -76,7 +77,7 @@ priv fn lsp_item_members(tree: blood.Surface, item: blood.SurfaceItem, src: str)
             let stop = if v.fields.is_empty() { hi } else { v.fields[0].span.lo.to_u64() }
             let name_span = lsp_find_last_ident(raw, v.name, v.span.lo.to_u64(), stop) ?? continue
             out.push((v.name.clone(), LspField {
-                owner: 0, sig: src[name_span.lo..hi].trim(), head: "", doc: "", variant: true,
+                owner: 0, sig: src[name_span.lo..hi].trim(), head: "", doc: "", private: v.private || v.fields.any(|f| f.private), variant: true,
                 name_span,
             }))
             for f in v.fields {
@@ -186,10 +187,7 @@ priv fn lsp_label_field(mut be: LspBackend, doc: blood.lsp.OpenDoc, word: str, a
 }
 
 priv fn lsp_builtin_type(name: str) -> bool {
-    match name {
-        "bool" | "str" | "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" | "f32" | "f64" => true
-        _ => false
-    }
+    name == "str" || name == "bool" || blood.type_scalar(name) is .Some
 }
 
 priv fn lsp_named_type(be: LspBackend, ns: str, name: str) -> Option<u64> {

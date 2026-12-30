@@ -53,7 +53,7 @@ pub struct DocumentHighlight { pub range: Range, pub kind: u32 }
 @derive(std.Json)
 pub struct SemanticTokens { pub data: Vec<u32> }
 
-@derive(std.Json)
+@derive(std.Json, std.Eq)
 pub struct TextEdit {
     pub range: Range
     @std.Json(rename: "newText") pub new_text: str
@@ -153,7 +153,7 @@ pub enum EditorQuery {
     PrepareRename { position: Position }
     Rename { position: Position, new_name: str }
     Tokens { range: Option<Range> }
-    Actions { range: Range }
+    Actions { range: Range, quick: bool, rewrite: bool }
     FixAll
     Format { range: Option<Range> }
 }
@@ -225,7 +225,9 @@ priv fn editor_request(mut s: Server, move id: RpcId, method: str, raw: str) -> 
     } else if method == "textDocument/codeAction" {
         let p = std.json.decode<ActionParams>(raw) ?? return single_err_reply(id, ERR_INVALID_PARAMS, "invalid code action request")
         let only = p.context.only.clone()
-        if only.is_empty() || only.contains("quickfix") { (p.text_document.uri, EditorQuery.Actions { range: p.range }) }
+        let quick = only.is_empty() || only.contains("quickfix")
+        let rewrite = only.is_empty() || only.contains("refactor") || only.contains("refactor.rewrite")
+        if quick || rewrite { (p.text_document.uri, EditorQuery.Actions { range: p.range, quick, rewrite }) }
         else if asks_fix_all(only) { (p.text_document.uri, EditorQuery.FixAll) }
         else { return send_event(encode_rpc_response(rpc_ok(id, "[]"))) }
     } else if method == "textDocument/formatting" {

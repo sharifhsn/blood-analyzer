@@ -27,7 +27,7 @@ pub enum LspAction {
     DidSave { uri: str },
     DidClose { uri: str },
     Hover { id: RpcId, doc: OpenDoc, byte_offset: u64, token: u64 },
-    Completion { id: RpcId, doc: OpenDoc, byte_offset: u64, token: u64 },
+    Completion { id: RpcId, doc: OpenDoc, byte_offset: u64, snippets: bool, token: u64 },
     InlayHints { id: RpcId, uri: str, version: i64, range: Range, token: u64 },
     Editor { id: RpcId, uri: str, version: i64, query: EditorQuery, token: u64 },
     References { id: RpcId, doc: OpenDoc, byte_offset: u64, include_declaration: bool, token: u64 },
@@ -108,6 +108,8 @@ pub struct Server {
     published: Map<str, PublishDiagnosticsParams>,
     priv in_flight: Map<RpcId, PendingRequest>,
     priv next_token: u64 = 1u64,
+    priv snippets: bool = false,
+    priv related_information: bool = false,
     exit_code: u8,
     priv exit_queued: bool = false,
 }
@@ -140,7 +142,7 @@ pub fn default_capabilities(enc: PositionEncoding) -> ServerCapabilities {
         },
         document_highlight_provider: true,
         rename_provider: RenameOptions { prepare_provider: true },
-        code_action_provider: ActionOptions { code_action_kinds: ["quickfix", FIX_ALL_KIND] },
+        code_action_provider: ActionOptions { code_action_kinds: ["quickfix", "refactor.rewrite", FIX_ALL_KIND] },
         completion_provider: CompletionOptions { trigger_characters: ["."] },
         document_formatting_provider: true,
         document_range_formatting_provider: true,
@@ -171,9 +173,11 @@ pub fn Server.new(move server_version: str) -> Server {
 pub fn Server.publish_many(mut s: Server, batch: Vec<PublishDiagnosticsParams>) -> Vec<str> {
     let out: Vec<str> = []
     for item in batch {
-        let replies = publish_doc_diags(
-            mut s.published, item.uri, item.version, item.diagnostics.clone(),
-        )
+        let diags = item.diagnostics.clone()
+        if !s.related_information {
+            for d in mut diags { d.related_information = [] }
+        }
+        let replies = publish_doc_diags(mut s.published, item.uri, item.version, move diags)
         out.append_move(move replies)
     }
     out
@@ -274,6 +278,15 @@ fn handle_initialize(mut s: Server, move id: RpcId, params_json: str) -> Vec<Lsp
         .Some(value) if value.len() > 0 => Option.Some(value.clone()),
         _ => first_non_empty_folder_uri(params.workspace_folders),
     }
+    // A missing or unknown optional client capability must not fail initialize.
+    s.snippets = (try {
+        std.json.Cursor.new(body).field("capabilities")?.field("textDocument")?
+            .field("completion")?.field("completionItem")?.field("snippetSupport")?.as_bool()?
+    }).ok() ?? false
+    s.related_information = (try {
+        std.json.Cursor.new(body).field("capabilities")?.field("textDocument")?
+            .field("publishDiagnostics")?.field("relatedInformation")?.as_bool()?
+    }).ok() ?? false
     s.encoding = enc
     s.root_uri = effective_root_uri.clone()
     s.phase = ServerPhase.Running
@@ -390,7 +403,7 @@ fn handle_request(mut s: Server, move id: RpcId, method: str, params_json: str) 
             .Some(doc) => {
                 let off: u64 = doc.index.position_to_offset(doc.text, params.position, enc)
                 let token = record_in_flight(mut s.in_flight, mut s.next_token, id, .Completion)
-                action_event(LspAction.Completion { id, doc, byte_offset: off, token })
+                action_event(LspAction.Completion { id, doc, byte_offset: off, snippets: s.snippets, token })
             },
         }
     }
@@ -940,6 +953,11 @@ priv fn server_apply(mut s: Server, move reply: LspReply) -> Vec<str> {
         },
         LspReply.Completion { id, result, token } => {
             if !take_matching_in_flight(mut s.in_flight, id, .Completion, token) { return [] }
+            if result.len() > 256 {
+                result.truncate(256)
+                let list = CompletionList { is_incomplete: true, items: move result }
+                return [encode_rpc_response(rpc_ok(id, std.json.encode<CompletionList>(list)))]
+            }
             [encode_rpc_response(rpc_ok(id, std.json.encode<Vec<CompletionItem>>(result)))]
         },
         LspReply.References { id, result, token } => {

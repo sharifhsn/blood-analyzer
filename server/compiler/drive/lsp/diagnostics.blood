@@ -1,0 +1,92 @@
+/// Keep compiler sites as file offsets until each publication. A peer
+/// edit can move a declaration even when the diagnostic text is unchanged.
+namespace blood.drive
+
+priv struct LspCause {
+    priv span: blood.lsp.ByteSpan
+    priv message: str
+}
+
+priv struct LspNotice {
+    priv diagnostic: ws.Diagnostic
+    priv causes: Vec<LspCause> = []
+}
+
+priv fn lsp_notice(fault: blood.drive_core.Fault, context: Option<blood.diag.DiagSpanContext>) -> LspNotice {
+    let diagnostic = blood.diag.hydrate_fault_with_peers(fault, context, Map.new(), 0u32)
+    let out = LspNotice { diagnostic: move diagnostic }
+    let ctx = context ?? return out
+    let .Rejected { diags } = fault.why else { return out }
+    let names = blood.diag.ctx_names(context)
+    for d in diags {
+        for cause in blood.diag.diag_causal_spans(d, names.pres) {
+            let fs = blood.diag.resolve_ctx_file_span(ctx, cause.site, fault.item) ?? continue
+            let lo = (fs.byte_lo ?? continue).to_u64()
+            let hi = (fs.byte_hi ?? continue).to_u64()
+            if hi <= lo { continue }
+            let span = blood.lsp.ByteSpan.new(lo, hi)
+            if out.causes.any(|prior| prior.span == span && prior.message == cause.message) { continue }
+            out.causes.push(LspCause { span, message: cause.message.clone() })
+        }
+    }
+    out
+}
+
+/// Link a call diagnostic to the definition selected by the compiler.
+/// Pick the innermost call covering the error, never a similar spelling.
+priv fn lsp_callee_location(
+    be: LspBackend, read: K2Read, member: blood_core.DefId, span: blood.lsp.ByteSpan,
+    mut cache: Map<str, (str, blood.lsp.LineIndex)>, mut maps: Map<str, blood.lsp.LiveSpanMap>,
+) -> Option<blood.lsp.DiagnosticRelatedInformation> needs { std.sys.Fs } {
+    let row = read.by_id.get_cloned(member) ?? return .None
+    let d = read.defs[row]
+    let rows = be.defs_by_path.get_view_str(cli_path_key(d.path)) ?? return .None
+    let caller = for i in rows.view_of() { if be.defs[i].id == member { break i } } else { return .None }
+    let nearest: Option<(u64, u64)> = .None
+    for occ in be.defs[caller].uses {
+        if occ.declaration || occ.symbol.local is .Some { continue }
+        let expr = (occ.expr ?? continue).to_u64()
+        if expr >= d.spans.len() || expr >= d.def.exprs.len() || !(d.def.exprs[expr] is .Call) { continue }
+        let lo = be.defs[caller].span.lo + d.spans[expr].rel_lo.to_u64()
+        let len = d.spans[expr].len.to_u64()
+        if span.lo < lo || span.hi > lo + len { continue }
+        if nearest is .Some((best, _)) && best <= len { continue }
+        nearest = .Some((len, occ.symbol.row))
+    }
+    let (_, target) = nearest ?? return .None
+    let callee = be.defs[target]
+    if callee.is_upstream_std || callee.tag != "fn" || lsp_damaged(be, callee.path, callee.span.lo) { return .None }
+    let location = lsp_def_location(be, callee, mut cache, mut maps) ?? return .None
+    .Some(blood.lsp.DiagnosticRelatedInformation { location, message: "Declaration of ${callee.display}" })
+}
+
+priv fn lsp_link_diagnostic(
+    be: LspBackend, read: K2Read, member: blood_core.DefId, uri: str, notice: LspNotice,
+    mut diag: blood.lsp.Diagnostic, mut cache: Map<str, (str, blood.lsp.LineIndex)>,
+    mut maps: Map<str, blood.lsp.LiveSpanMap>,
+) needs { std.sys.Fs } {
+    let doc = be.open_docs.get_view_str(uri) ?? return
+    let code = diag.code ?? return
+    if !notice.causes.is_empty() {
+        let rel = lsp_rel_path(be.cfg.root, uri) ?? return
+        for cause in notice.causes {
+            let at = cause.span
+            if at.hi > doc.text.len() || lsp_damaged(be, rel, at.lo) { continue }
+            let range = at.to_range(doc.index, doc.text, be.encoding)
+            if range == diag.range { continue }
+            diag.related_information.push(blood.lsp.DiagnosticRelatedInformation {
+                location: blood.lsp.Location { uri: uri.clone(), range }, message: cause.message.clone(),
+            })
+        }
+    }
+    match code {
+        "contract_violation_static" | "unhandled_failure" | "argument_arity_mismatch"
+        | "convention_mismatch" | "missing_provider" | "service_wiring" => {
+            let span = blood.lsp.range_to_span(doc.index, doc.text, diag.range, be.encoding)
+            if lsp_callee_location(be, read, member, span, mut cache, mut maps) is .Some(link) {
+                diag.related_information.push(link)
+            }
+        }
+        _ => ()
+    }
+}

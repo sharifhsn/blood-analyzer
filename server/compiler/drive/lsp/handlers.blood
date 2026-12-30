@@ -53,6 +53,8 @@ priv fn lsp_clear_index(mut be: LspBackend) {
     be.nav_by_uri = Map.new()
     be.inlay_hints = Map.new()
     be.ownership = Map.new()
+    be.call_access = Map.new()
+    be.holes = Map.new()
     be.local_types = Map.new()
     be.diagnostics = Map.new()
     be.member_diagnostics = Map.new()
@@ -96,6 +98,8 @@ priv fn lsp_refresh_attempt(mut be: LspBackend, recover: bool) -> blood.lsp.LspR
     be.current_index = false
     be.inlay_hints = Map.new()
     be.ownership = Map.new()
+    be.call_access = Map.new()
+    be.holes = Map.new()
     be.local_types = Map.new()
     lsp_ensure_roots(mut be)
     if be.open_docs.len() == 0u64 {
@@ -447,6 +451,7 @@ priv fn lsp_refresh_attempt(mut be: LspBackend, recover: bool) -> blood.lsp.LspR
     let by_uri: Map<str, Vec<blood.lsp.Diagnostic>> = Map.new()
     let file_cache: Map<str, (str, blood.lsp.LineIndex)> = Map.new()
     let contexts = query_issue_contexts(mut cs, read.sites)
+    let live_maps = Map.new<str, blood.lsp.LiveSpanMap>()
     let previous = std.mem.take(mut be.member_diagnostics)
     lsp_collect_faults(be, be.recovery.errors, capture.delta, uri_by_rel, upstream_paths, mut by_uri)
     for issue in blood.query.reported_issues(cs.result.issues.view_of()) {
@@ -463,11 +468,17 @@ priv fn lsp_refresh_attempt(mut be: LspBackend, recover: bool) -> blood.lsp.LspR
             .Some(ri) => if ri < read.defs.len() { read.defs[ri].path.clone() } else { "" }
             .None => ""
         }
-        for wd in messages {
+        if messages.any(|m| m.diagnostic.code == "typed_hole") && uri_by_rel.get_view_str(fb) is .Some(uri)
+            && be.open_docs.get_view_str(uri) is .Some(doc) {
+            lsp_record_holes(mut be.holes, issue, ctx, doc, be.recovery, fb)
+        }
+        for notice in messages {
+            let wd = notice.diagnostic
             // Synthetic typed holes and other diagnostics whose complete
             // cause is a skipped range must never escape into the editor.
             if wd.span is .Some(span) && span.byte_lo is .Some(lo) && lsp_damaged(be, cli_path_key(fb), lo.to_u64()) { continue }
             if lsp_ws_to_diagnostic(be, wd, fb, uri_by_rel, upstream_paths, mut file_cache, be.encoding) is .Some((uri, diag)) {
+                lsp_link_diagnostic(be, read, issue.member, uri, notice, mut diag, mut file_cache, mut live_maps)
                 by_uri.push_entry<str, blood.lsp.Diagnostic>(uri, diag)
             }
         }
@@ -480,7 +491,9 @@ priv fn lsp_refresh_attempt(mut be: LspBackend, recover: bool) -> blood.lsp.LspR
     }
     let types = Map.new<(u64, u32), LspLocalType>()
     let ownership = Map.new<u64, str>()
-    be.inlay_hints = lsp_collect_hints(be, mut cs, read, mut types, mut ownership)
+    let calls = Map.new<(u64, u32), str>()
+    be.inlay_hints = lsp_collect_hints(be, mut cs, read, mut types, mut ownership, mut calls)
+    be.call_access = move calls
     be.ownership = move ownership
     be.local_types = move types
     blood.query.QuerySession.into_resident(move cs, mut be.resident)
@@ -730,6 +743,8 @@ priv fn lsp_backend_handle(
             let result: Option<blood.lsp.Hover> = if !be.has_indexed {
                 if lsp_unchecked_hover(doc, byte_offset, be.encoding) is .Some(found) { .Some(found) }
                 else { lsp_keyword_hover(doc, lsp_live_tokens(doc.text), byte_offset, be.encoding) }
+            } else if lsp_hole_hover(be, doc, byte_offset) is .Some(found) {
+                .Some(found)
             } else if lsp_question_hover(be, doc, byte_offset) is .Some(found) {
                 .Some(found)
             } else if lsp_local_at(be, doc, byte_offset) is .Some((hit, decl)) {
@@ -780,8 +795,8 @@ priv fn lsp_backend_handle(
             let result = lsp_hints_in_range(be, uri, version, range)
             .InlayHints { id, result, token }
         }
-        .Completion { id, doc, byte_offset, token } => {
-            let result = lsp_complete(mut be, doc, byte_offset)
+        .Completion { id, doc, byte_offset, snippets, token } => {
+            let result = lsp_complete(mut be, doc, byte_offset, snippets)
             .Completion { id, result, token }
         }
         .References { id, doc, byte_offset, include_declaration, token } => {

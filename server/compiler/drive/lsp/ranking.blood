@@ -1,0 +1,125 @@
+/// Rank only the symbols the scope and receiver lookup made visible.
+/// The returned array and LSP sortText agree, including on ties.
+namespace blood.drive
+
+priv struct LspExpected {
+    priv ty: str = ""
+    priv name: str = ""
+}
+
+priv struct LspSuggestions {
+    priv prefix: str
+    priv seen: Set<str> = Set.new()
+    priv items: Vec<blood.lsp.CompletionItem> = []
+    priv snippets: bool = false
+    priv instance: bool = false
+    priv element: str = ""
+    priv expected: LspExpected = LspExpected {}
+    priv replace: Option<blood.lsp.Range> = .None
+}
+
+/// Exact spelling, prefix, case-insensitive prefix, or an abbreviation
+/// across word starts (gc → get_cloned, HM → HashMap). Do not match
+/// arbitrary interior letters or expand a single letter into every word.
+priv fn lsp_prefix_quality(word: str, prefix: str) -> Option<u64> {
+    if word.starts_with(prefix) { return .Some(if word == prefix { 0 } else { 1 }) }
+    if prefix.len() > word.len() || prefix.is_empty() { return .None }
+    let p = 0u64
+    let skipped = false
+    let adjacent = true
+    for i in 0..word.len() {
+        let b = word.byte(i)
+        let initial = i == 0 || word.byte(i - 1) == '_' || (b >= 'A' && b <= 'Z')
+        if (adjacent || initial) && std.text.ascii_lower(b) == std.text.ascii_lower(prefix.byte(p)) {
+            p += 1
+            if p == prefix.len() { return .Some(if skipped { 3 } else { 2 }) }
+            adjacent = true
+        } else {
+            if prefix.len() == 1 { return .None }
+            skipped = true
+            adjacent = false
+        }
+    }
+    .None
+}
+
+priv fn lsp_type_head(text: str) -> str {
+    let lo = if text.starts_with("view ") { 5u64 } else { 0u64 }
+    let hi = lo
+    while hi < text.len() && (lsp_is_ident_byte(text.byte(hi)) || text.byte(hi) == '.') { hi += 1 }
+    text[lo..hi].clone()
+}
+
+priv fn lsp_param_type(label: str) -> str {
+    let colon = label.find(":") ?? return ""
+    lsp_type_head(label[colon + 1..label.len()].trim())
+}
+
+priv fn lsp_result_type(detail: str, kind: u32) -> str {
+    match kind {
+        2 | 3 => lsp_type_head(lsp_written_return(detail))
+        5 | 21 => lsp_param_type(detail)
+        6 => lsp_type_head(detail)
+        _ => ""
+    }
+}
+
+/// Prefer direct values to calls and declarations. Two different qualified
+/// types with the same last component are never evidence of a match.
+priv fn lsp_suggestion_group(name: str, kind: u32, detail: str, expected: LspExpected, local: bool) -> u64 {
+    let group: u64 = match kind {
+        6 | 5 | 20 => 0
+        2 => 1
+        21 => 2
+        3 => if local { 3 } else { 4 }
+        7 | 8 | 13 | 22 | 25 => 5
+        9 => 6
+        _ => 7
+    }
+    if expected.ty == "" { return 10 + group }
+    let ty = if kind == LSP_KEYWORD_KIND && (name == "true" || name == "false") {
+        "bool"
+    } else { lsp_result_type(detail, kind) }
+    if ty != "" && (ty == expected.ty ||
+        (!ty.contains(".") && ty == defs_last_segment(expected.ty)) ||
+        (!expected.ty.contains(".") && defs_last_segment(ty) == expected.ty))
+    {
+        if name == expected.name { return 0 }
+        return 1 + group
+    }
+    if expected.name == name && ty == "" { return 9 }
+    10 + group
+}
+
+priv fn lsp_suggest(
+    mut s: LspSuggestions, name: str, kind: u32, detail: str, docs: str,
+    local: bool = false, distance: u64 = 0, insert: str = "",
+) {
+    if name == "" || name == "_" || s.seen.contains_str(name) { return }
+    if kind == LSP_KEYWORD_KIND && !name.starts_with(s.prefix) { return }
+    let quality = lsp_prefix_quality(name, s.prefix) ?? return
+    let _ = s.seen.insert(name.clone())
+    let group = lsp_suggestion_group(name, kind, detail, s.expected, local)
+    let score = 10000000 + quality * 1000000 + group * 10000 + std.num.min<u64>(distance, 9999)
+    let documentation: Option<blood.lsp.MarkupContent> = if docs == "" {
+        .None
+    } else {
+        .Some(blood.lsp.MarkupContent { kind: blood.lsp.MARKUP_MARKDOWN, value: docs.clone() })
+    }
+    let snippet: Option<str> = if s.snippets && (kind == 2 || kind == 3) {
+        lsp_call_snippet(name, detail, s.instance)
+    } else { .None }
+    let insert_text_format: Option<u32> = if snippet is .Some { .Some(2) } else { .None }
+    let text_edit: Option<blood.lsp.TextEdit> = if s.replace is .Some(range) {
+        let new_text = snippet ?? if insert != "" { insert.clone() } else { name.clone() }
+        .Some(blood.lsp.TextEdit { range, new_text: move new_text })
+    } else { .None }
+    s.items.push(blood.lsp.CompletionItem {
+        label: name.clone(), kind, detail: detail.clone(), documentation, sort_text: "$score$name", text_edit, insert_text_format,
+    })
+}
+
+priv fn lsp_sorted(move s: LspSuggestions) -> Vec<blood.lsp.CompletionItem> {
+    s.items.sort_by(|a: blood.lsp.CompletionItem, b: blood.lsp.CompletionItem| -> Ordering { a.sort_text.cmp(b.sort_text) })
+    move s.items
+}

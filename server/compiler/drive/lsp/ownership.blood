@@ -1,84 +1,176 @@
-/// Read the same checked Access output as the ownership checker. Keep paths
-/// anchored to resolved type IDs. If an external layout is unavailable, show a
-/// conservative projection rather than guessing a field name from its spelling.
+/// BodyFactsSig paths use formal argument numbers. Preserve those until
+/// display time so a call can name the caller's actual places.
 namespace blood.drive
 
-priv fn analyzer_path(
-    read: K2Read, item: LspDefInfo, g: blood.cfg.Cfg,
-    slots: Vec<Option<blood.ingest.Lineage>>, path: blood.ParamPath,
-) -> str {
+@derive(std.Eq)
+priv struct LspAccessPath {
+    priv input: u64
+    priv suffix: str
+}
+
+priv struct LspAccess {
+    priv reads: Vec<LspAccessPath> = []
+    priv changes: Vec<LspAccessPath> = []
+    priv borrows: Vec<LspAccessPath> = []
+    priv host: Vec<str> = []
+    priv may_interrupt: bool = false
+}
+
+/// Follow the same nominal IDs and generic substitutions as dot lookup.
+/// Never substitute a name for an unavailable or non-public field.
+priv fn lsp_step_field(
+    read: K2Read, row: u64, value: K2Val, variant: Option<u32>, index: u32,
+) -> Option<(str, K2Val)> {
+    let head = k2_val_to_head(read.defs, read.by_id, row, value)
+    let .Nominal { id, args_subst } = head else { return .None }
+    let owner = read.by_id.get_cloned(id) ?? return .None
+    if owner >= read.defs.len() || !read.defs[owner].loaded { return .None }
+    let n = index.to_u64()
+    let (label, ty) = match read.defs[owner].def.kind {
+        .Struct { fields, .. } if variant is .None && n < fields.len() && !fields[n].private =>
+            (fields[n].name.clone(), fields[n].ty.id)
+        .Enum { variants, .. } => {
+            let v = (variant ?? return .None).to_u64()
+            if v >= variants.len() || variants[v].private || n >= variants[v].fields.len() { return .None }
+            let f = variants[v].fields[n]
+            if f.private { return .None }
+            ("${variants[v].name}.${f.name}", f.ty.id)
+        }
+        _ => return .None
+    }
+    let next = K2Val.Written { ref: K2TyRef { row: owner, ty }, subst: args_subst }
+    .Some((move label, next))
+}
+
+priv fn analyzer_path(read: K2Read, row: u64, path: blood.ParamPath) -> Option<LspAccessPath> {
     let i = path.input.to_u64()
-    if i >= item.params.len() || i >= g.locals.rows.len() { return "" }
-    let label = item.params[i].name.clone()
-    for depth in 0..path.steps.len() {
-        match path.steps[depth] {
-            .Element => label.push("[*]")
-            .Deref => label.push(".*")
-            .Field(index) => {
-                let field: Option<str> = if depth == 0 {
-                    analyzer_field(read, g, slots, g.locals.rows[i].ty, index)
-                } else { .None }
-                label.push(".")
-                label.push(field ?? "#$index")
+    let .Fn { func } = read.defs[row].def.kind else { return .None }
+    if i >= func.params.len() { return .None }
+    let ty = k2_binder_ty_id(func.params[i].binder)
+    let value = K2Val.Written { ref: K2TyRef { row, ty }, subst: k2_subst_none() }
+    let suffix = ""
+    for step in path.steps {
+        match step {
+            .Element => {
+                suffix.push("[*]")
+                value = k2_seq_elem_val(read.defs, read.by_id, row, value)
             }
-            .VariantField { variant, index } => label.push(".variant[$variant].#$index")
-            .UnionField(index) => label.push(".union[$index]")
+            .Deref => suffix.push(".*")
+            .Field { index } | .VariantField { index, .. } => {
+                let variant: Option<u32> = if step is .VariantField { variant: v, .. } { .Some(v) } else { .None }
+                if lsp_step_field(read, row, value, variant, index) is .Some((field, next)) {
+                    suffix.push(".$field")
+                    value = next
+                } else {
+                    if variant is .Some(v) { suffix.push(".variant[$v]") }
+                    suffix.push(".#$index")
+                    value = .Unresolved
+                }
+            }
+            .UnionField { index } => {
+                suffix.push(".union[$index]")
+                value = .Unresolved
+            }
         }
     }
-    if label.contains("`") { return "" }
-    "`$label`"
+    .Some(LspAccessPath { input: i, suffix })
 }
 
-priv fn analyzer_field(
-    read: K2Read, g: blood.cfg.Cfg, slots: Vec<Option<blood.ingest.Lineage>>,
-    ty: blood.TyId, index: u32,
-) -> Option<str> {
-    let .Named { slot, .. } = g.types.nodes[blood.Ordinal.index(ty)] else { return .None }
-    if slot.forwarded || slot.slots.len() != 1 { return .None }
-    let s = slot.slots[0].to_u64()
-    if s >= slots.len() { return .None }
-    let lin = slots[s] ?? return .None
-    let row = read.by_id.get_cloned(blood.query.as_id(lin)) ?? return .None
-    if row >= read.defs.len() || !read.defs[row].loaded { return .None }
-    let .Struct { fields, .. } = read.defs[row].def.kind else { return .None }
-    let n = index.to_u64()
-    if n >= fields.len() || fields[n].private { return .None }
-    .Some(fields[n].name.clone())
-}
-
-priv fn analyzer_list(
-    read: K2Read, item: LspDefInfo, g: blood.cfg.Cfg,
-    slots: Vec<Option<blood.ingest.Lineage>>, rows: Vec<Vec<blood.ParamPath>>,
-) -> str {
-    let names: Vec<str> = []
-    for row in rows {
-        for path in row {
-            let text = analyzer_path(read, item, g, slots, path)
-            if text == "" || names.contains(text) { continue }
-            if names.len() == 12 { let joined = std.text.join(names, ", "); return "$joined, …" }
-            names.push(text)
+priv fn lsp_access_paths(read: K2Read, row: u64, rows: Vec<Vec<blood.ParamPath>>) -> Vec<LspAccessPath> {
+    let out: Vec<LspAccessPath> = []
+    for group in rows {
+        for path in group {
+            let named = analyzer_path(read, row, path) ?? continue
+            if !out.contains(named) { out.push(named) }
+            if out.len() == 13 { return out }
         }
+    }
+    out
+}
+
+priv fn lsp_access_list(paths: Vec<LspAccessPath>, labels: Vec<str>) -> str {
+    let names: Vec<str> = []
+    for path in paths {
+        if path.input >= labels.len() || labels[path.input] == "" { continue }
+        let text = "${labels[path.input]}${path.suffix}"
+        if text.contains("`") || text.contains("\n") { continue }
+        if names.len() == 12 { names.push("…"); break }
+        let quoted = "`$text`"
+        if !names.contains(quoted) { names.push(quoted) }
     }
     std.text.join(names, ", ")
 }
 
-priv fn analyzer_ownership(mut cs: blood.query.QuerySession, read: K2Read, item: LspDefInfo) -> str needs { std.sys.Fs } {
-    if item.tag != "fn" || item.params.len() == 0 { return "" }
-    let raw = query_output_opt(mut cs, blood.query.member_product(item.id, .Access), .ControlFlowLoan) ?? return ""
-    let facts = blood.query.decode_answer<blood.query.BodyFactsSig>(raw.view_of()) ?? return ""
-    let .Some(sig) = facts.sig else { return "" }
-    let core = query_output_opt(mut cs, blood.query.member_product(item.id, .Check), .TypedCore) ?? return ""
-    let checked = blood.query.decode_answer<blood.query.CheckCore>(core.view_of()) ?? return ""
-    let .Checked { cfg, slot_lineages, .. } = checked.types else { return "" }
-    if cfg.header.param_count.to_u64() != item.params.len() { return "" }
+priv fn lsp_access_note(access: LspAccess, labels: Vec<str>) -> str {
     let lines: Vec<str> = []
-    let reads = analyzer_list(read, item, cfg, slot_lineages, sig.reads)
-    let changes = analyzer_list(read, item, cfg, slot_lineages, sig.changes)
+    if !access.host.is_empty() { lines.push("**Host capabilities** ${std.text.join(access.host, ", ")}") }
+    if access.may_interrupt { lines.push("**May be interrupted**") }
+    let reads = lsp_access_list(access.reads, labels)
+    let changes = lsp_access_list(access.changes, labels)
+    let borrows = lsp_access_list(access.borrows, labels)
     if reads != "" { lines.push("**May read** $reads") }
     if changes != "" { lines.push("**May change** $changes") }
-    if sig.origins.len() != 0 {
-        let borrows = analyzer_list(read, item, cfg, slot_lineages, sig.origins[0])
-        if borrows != "" { lines.push("**Result may borrow** $borrows") }
-    }
+    if borrows != "" { lines.push("**Result may borrow** $borrows") }
     std.text.join(lines, "\n\n")
+}
+
+/// A missing or deferred summary says nothing about purity or safety.
+priv fn analyzer_ownership(
+    mut cs: blood.query.QuerySession, read: K2Read, item: LspDefInfo,
+) -> Option<LspAccess> needs { std.sys.Fs } {
+    if item.tag != "fn" || item.is_upstream_std { return .None }
+    let row = read.by_id.get_cloned(item.id) ?? return .None
+    let .Fn { func } = read.defs[row].def.kind else { return .None }
+    if func.params.len() != item.params.len() { return .None }
+    let raw = query_output_opt(mut cs, blood.query.member_product(item.id, .Access), .ControlFlowLoan) ?? return .None
+    let facts = blood.query.decode_answer<blood.query.BodyFactsSig>(raw.view_of()) ?? return .None
+    if facts.is_deferred || facts.deferred_for_caller { return .None }
+    let sig = facts.sig ?? return .None
+    .Some(LspAccess {
+        reads: lsp_access_paths(read, row, sig.reads),
+        changes: lsp_access_paths(read, row, sig.changes),
+        borrows: if sig.origins.is_empty() { [] } else { lsp_access_paths(read, row, sig.origins[0]) },
+        host: blood.cap_dots(sig.host_reach),
+        may_interrupt: sig.may_interrupt,
+    })
+}
+
+/// Restrict caller-relative names to source places. A complex expression
+/// may produce a temporary, and must not be presented as a named lender.
+priv fn lsp_actual_place(d: K2Def, base: u64, id: u64, text: str) -> str {
+    if id >= d.spans.len() { return "" }
+    let span = d.spans[id]
+    let lo = base + span.rel_lo.to_u64()
+    let hi = lo + span.len.to_u64()
+    if lo >= hi || hi > text.len() || hi - lo > 96 || std.text.is_ascii_digit(text.byte(lo)) { return "" }
+    for i in lo..hi {
+        if !lsp_is_ident_byte(text.byte(i)) && text.byte(i) != '.' { return "" }
+    }
+    text[lo..hi].clone()
+}
+
+priv fn lsp_call_access(
+    be: LspBackend, mut cs: blood.query.QuerySession, read: K2Read, doc: blood.lsp.OpenDoc,
+    row: u64, item: LspDefInfo, mut facts: Map<u64, Option<LspAccess>>,
+    mut calls: Map<(u64, u32), str>,
+) needs { std.sys.Fs } {
+    let d = read.defs[row]
+    for occ in item.uses {
+        if occ.declaration || occ.symbol.local is .Some { continue }
+        let expr = occ.expr ?? continue
+        if expr.to_u64() >= d.def.exprs.len() { continue }
+        let .Call { args, .. } = d.def.exprs[expr.to_u64()] else { continue }
+        let target = occ.symbol.row
+        let callee = be.defs[target]
+        if callee.is_upstream_std || callee.tag != "fn" || callee.params.len() != args.len() { continue }
+        if !facts.contains(target) {
+            if lsp_damaged(be, callee.path, callee.span.lo) { continue }
+            facts.insert(target, analyzer_ownership(mut cs, read, callee))
+        }
+        let .Some(.Some(access)) = facts.get_view(target) else { continue }
+        if access.changes.is_empty() && access.borrows.is_empty() && access.host.is_empty() && !access.may_interrupt { continue }
+        let places = [lsp_actual_place(d, item.span.lo, a.value.id, doc.text) for a in args]
+        let note = lsp_access_note(access, places)
+        if note != "" { calls.insert((item.def_index, expr), note) }
+    }
 }

@@ -141,14 +141,14 @@ priv struct LspMemberDiagnostics {
     priv path: str
     priv name: str
     priv slots: Vec<str>
-    priv messages: Vec<ws.Diagnostic>
+    priv messages: Vec<LspNotice>
 }
 
 priv fn lsp_member_messages(
     issue: blood.query.QueryIssue, context: Option<blood.diag.DiagSpanContext>,
     mut previous: Map<blood_core.DefId, LspMemberDiagnostics>,
     mut current: Map<blood_core.DefId, LspMemberDiagnostics>,
-) -> Option<Vec<ws.Diagnostic>> {
+) -> Option<Vec<LspNotice>> {
     let id = issue.member
     // Derived and deep cross-package explanations carry additional name
     // tables. Render them from the current checkout each time.
@@ -163,7 +163,7 @@ priv fn lsp_member_messages(
         }
     }
     let groups = lsp_issue_groups(issue) ?? return .None
-    let messages = [blood.diag.hydrate_fault_with_peers(g, context, Map.new(), 0u32) for g in groups]
+    let messages = [lsp_notice(g, context) for g in groups]
     if simple && context is .Some(.Store { ctx: site, .. }) && site.anchor is .Some(anchor) {
         current.insert(id, LspMemberDiagnostics {
             fault: issue.fault.clone(), source: site.smap.clone(), anchor, path: site.path.clone(),

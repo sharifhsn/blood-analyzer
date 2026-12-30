@@ -1,0 +1,31 @@
+/// Argument tab stops for clients that explicitly support LSP snippets.
+/// Never edit trailing source or insert a second pair of parentheses.
+namespace blood.drive
+
+priv fn lsp_can_expand(text: str, end: u64) -> bool {
+    let i = end
+    while i < text.len() && lsp_is_hspace(text.byte(i)) { i += 1 }
+    i == text.len() || (text.byte(i) != '(' && text.byte(i) != '<')
+}
+
+priv fn lsp_call_snippet(label: str, sig: str, instance: bool) -> Option<str> {
+    if !sig.contains("fn ") || !sig.contains("(") || label.contains("$") { return .None }
+    let args = lsp_params(sig)
+    let placeholders: Vec<str> = []
+    let start = if instance { 1u64 } else { 0u64 }
+    if start > args.len() { return .None }
+    for i in start..args.len() {
+        let param = args[i]
+        if param.label.contains("=") { break }
+        let convention = if param.label.starts_with("mut ") { "mut " }
+            else if param.label.starts_with("move ") { "move " } else { "" }
+        let at = placeholders.len() + 1
+        let name = if lsp_plain_name(param.name) { param.name.clone() } else { "arg$at" }
+        let hole = convention.clone()
+        hole.push("$$")
+        hole.push("{$at:$name}")
+        placeholders.push(hole)
+    }
+    let body = std.text.join(placeholders, ", ")
+    .Some("$label($body)$$0")
+}
