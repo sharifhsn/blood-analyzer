@@ -7382,3 +7382,62 @@ test "lsp source: range declarations and uses follow typed bounds and shadowing"
     let unknown = "fn draw() { for cell in 0..missing { draw(cell) } }"
     assert !lsp_source_info(unknown, lt_find_byte(unknown, "cell)")).contains("cell: u64")
 }
+
+test "lsp hover: ownership path limit shows twelve paths, then an ellipsis" {
+    if std.os.target_os() > 1u8 { return }
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.os.temp_dir(sse_tmp(), "lsp-path-limit")?
+        defer { std.os.remove_all(dir) ?? () }
+        let root = "$dir/limit"
+        std.os.mkdir_all(root)?
+        lt_put("$root/package.blood", "Package { name: \"limit\" }\n")?
+
+        let fields: Vec<str> = []
+        let reads: Vec<str> = []
+        for i in 0..13 {
+            fields.push("pub f$i: u64")
+            reads.push("w.f$i")
+        }
+        let all_fields = std.text.join(fields, ", ")
+        let thirteen = std.text.join(reads, " + ")
+        let _ = reads.pop()?
+        let twelve = std.text.join(reads, " + ")
+        let src = std.text.join([
+            "pub struct Wide { $all_fields }",
+            "pub fn twelve(w: Wide) -> u64 { $twelve }",
+            "pub fn thirteen(w: Wide) -> u64 { $thirteen }",
+            "",
+        ], "\n")
+        lt_put("$root/main.blood", src)?
+
+        let root_uri = blood.lsp.path_to_uri(root)?
+        let main_uri = blood.lsp.path_to_uri("$root/main.blood")?
+        let be = lsp_backend_new(LspBackendConfig { identity: k2r_identity()? })
+        defer lsp_backend_close(mut be)
+        let _ = lsp_backend_handle(
+            mut be,
+            .Initialize { root_uri: .Some(root_uri), root_path: .None, encoding: .Utf8 },
+        )
+        let _ = lsp_backend_handle(
+            mut be,
+            .DidOpen { doc: lt_doc(main_uri.clone(), 1, src.clone()) },
+        )
+
+        for name in ["twelve", "thirteen"] {
+            let off = lt_find_byte(src, "$name(w")
+            let id = blood.lsp.RpcId.Int { value: 1i64 }
+            let hover = match lsp_backend_handle(mut be, .Hover { id, doc: lt_doc(main_uri.clone(), 1i64, src.clone()), byte_offset: off, token: 1u64 }) {
+                .Hover { result: .Some(h), .. } => h.contents.value.clone()
+                _ => ""
+            }
+            assert hover.contains("**May read** ")
+            let shown: u64 = 0
+            for i in 0..13 {
+                if hover.contains("`w.f$i`") { shown += 1 }
+            }
+            assert shown == 12
+            assert hover.contains("`, …") == (name == "thirteen")
+            assert hover.contains("…") == (name == "thirteen")
+        }
+    }
+}
