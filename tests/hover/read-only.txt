@@ -1,0 +1,13 @@
+namespace demo
+
+pub struct Inbox { pub messages: Vec<str>, pub reads: u64 }
+
+pub fn co$0unt(inbox: Inbox) -> u64 {
+    inbox.reads
+}
+===
+```blood
+pub fn count(inbox: Inbox) -> u64
+```
+
+**May read** `inbox.reads`
