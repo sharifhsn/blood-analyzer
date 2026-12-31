@@ -26,12 +26,12 @@ pub fn different() -> str { greet() }
 ''')
     command=[str(server),'lsp']
     p=subprocess.Popen(command,cwd=root,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=None)
-    def send(method,params,num=None):
+    def send(method,params,num=None,flush=True):
         d={'jsonrpc':'2.0','method':method,'params':params}
         if num:d['id']=num
         buf=json.dumps(d).encode()
         p.stdin.write(f'Content-Length: {len(buf)}\r\n\r\n'.encode()+buf)
-        p.stdin.flush()
+        if flush:p.stdin.flush()
     published=[]
     def receive(num=None,version=None):
         while True:
@@ -601,6 +601,22 @@ pub fn inspect(ready: bool, input: Option<Point>, choice: Choice<Point>) {
         send('textDocument/didClose',dict(textDocument=doc))
         assert any(n['uri']==doc['uri'] and n['diagnostics']==[] for n in batch())
         assert snapshot()==expected
+        # A rename arrives as one notification for each open file. They share
+        # one check, which must see the unsaved text of both files.
+        for who,source in ((file,through),(other,bridge)):
+            send('textDocument/didOpen',dict(textDocument={'uri':who.as_uri(),'text':source,'languageId':'blood','version':1}))
+        assert not any(n['diagnostics'] for n in batch())
+        caller,relay=[source.replace('forward','relay') for source in (through,bridge)]
+        send('textDocument/didChange',dict(textDocument={'uri':other.as_uri(),'version':2},
+             contentChanges=[{'text':relay}]),flush=False)
+        change(2,caller)
+        assert refs(caller,caller.index('relay'),True)==sorted([
+            loc(caller,caller.index('relay'),5,doc['uri']),loc(relay,relay.index('relay'),5,other.as_uri())])
+        notes=batch()
+        assert not any(n['diagnostics'] for n in notes),notes
+        for who in (file,other):
+            send('textDocument/didClose',dict(textDocument={'uri':who.as_uri()}))
+        print('Unsaved rename across two open files verified',flush=True)
         excluded=root/'helpers_tests.blood'
         helpers='namespace hello\npub fn only_for_tests() -> u64 { 42 }\ntest "helper" { assert only_for_tests() == 42 }\n'
         excluded.write_text(helpers)

@@ -554,7 +554,7 @@ test "lsp server: exit without shutdown returns 1 and run_stdio frames stdout" {
         std.sys.Stdio.Capture.feed_text(encode_frame_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}"))
         std.sys.Stdio.Capture.feed_text(encode_frame_str("{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}"))
         let s: Server = Server.new("")
-        let code: u8 = run_stdio(mut s, |move action: LspAction| -> LspReply { null_reply(move action) })?
+        let code: u8 = run_stdio(mut s, || false, |move action: LspAction, _check: bool| -> LspReply { null_reply(move action) })?
         assert code == 1u8
         let frames: Vec<str> = lsp_test_pop_all(std.sys.Stdio.Capture.stdout_text()?)?
         assert frames.len() == 1u64 && frames[0u64].contains("\"positionEncoding\":\"utf-16\"")
@@ -1472,12 +1472,52 @@ test "lsp server: step_batch_with and run_stdio support effectful service closur
         std.sys.Stdio.Capture.feed_text(encode_frame_str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"shutdown\"}"))
         std.sys.Stdio.Capture.feed_text(encode_frame_str("{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}"))
         let s: Server = Server.new("0.0.14")
-        let code: u8 = run_stdio(mut s, |move action: LspAction| -> LspReply {
+        let code: u8 = run_stdio(mut s, || false, |move action: LspAction, _check: bool| -> LspReply {
             let _ = MockLspIo.record()
             null_reply(move action)
         })?
         assert code == 0u8
         assert MockLspIo.count() == 1u64
+    }
+}
+
+test "lsp server: run_stdio checks once for a run of document events" {
+    let init: str = encode_frame_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}")
+    let open_a: str = encode_frame_str("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"file:///w/a.blood\",\"languageId\":\"blood\",\"version\":1,\"text\":\"fn a() {}\"} }}")
+    let open_b: str = encode_frame_str("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"file:///w/b.blood\",\"languageId\":\"blood\",\"version\":1,\"text\":\"fn b() {}\"} }}")
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text(init)
+        std.sys.Stdio.Capture.feed_text(open_a)
+        std.sys.Stdio.Capture.feed_text(open_b)
+        std.sys.Stdio.Capture.feed_text(encode_frame_str("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":\"file:///w/a.blood\",\"version\":2},\"contentChanges\":[{\"text\":\"fn a() { }\"}]}}"))
+        std.sys.Stdio.Capture.feed_text(encode_frame_str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"textDocument/hover\",\"params\":{\"textDocument\":{\"uri\":\"file:///w/a.blood\"},\"position\":{\"line\":0,\"character\":3}}}"))
+        std.sys.Stdio.Capture.feed_text(encode_frame_str("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didClose\",\"params\":{\"textDocument\":{\"uri\":\"file:///w/b.blood\"}}}"))
+        std.sys.Stdio.Capture.feed_text(encode_frame_str("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didClose\",\"params\":{\"textDocument\":{\"uri\":\"file:///w/a.blood\"}}}"))
+        std.sys.Stdio.Capture.feed_text(encode_frame_str("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"shutdown\"}"))
+        std.sys.Stdio.Capture.feed_text(encode_frame_str("{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}"))
+        let checks: Vec<bool> = []
+        let s: Server = Server.new("")
+        let code: u8 = run_stdio(mut s, || false, |move action: LspAction, check: bool| -> LspReply {
+            checks.push(check)
+            null_reply(move action)
+        })?
+        assert code == 0u8
+        // initialize, open a, open b, change a, hover, close b, close a
+        assert checks == [true, false, false, true, true, false, true]
+    }
+    // The input ends inside a run. The last document event still gets its check.
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text(init)
+        std.sys.Stdio.Capture.feed_text(open_a)
+        std.sys.Stdio.Capture.feed_text(open_b)
+        let checks: Vec<bool> = []
+        let s: Server = Server.new("")
+        let code: u8 = run_stdio(mut s, || true, |move action: LspAction, check: bool| -> LspReply {
+            checks.push(check)
+            null_reply(move action)
+        })?
+        assert code == 1u8
+        assert checks == [true, false, true]
     }
 }
 
@@ -1847,7 +1887,7 @@ test "run_stdio exits immediately and finalizes when exit is already queued" {
         ])
         let _ = s.step_batch(["{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"shutdown\"}"])
         let _ = s.step_batch(["{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}"])
-        let code: u8 = run_stdio(mut s, |move action: LspAction| -> LspReply { null_reply(move action) })?
+        let code: u8 = run_stdio(mut s, || false, |move action: LspAction, _check: bool| -> LspReply { null_reply(move action) })?
         assert code == 0u8
         assert s.phase is ServerPhase.Exited
         assert std.sys.Stdio.Capture.stdout_text()? == ""

@@ -754,13 +754,8 @@ enum DrainStep {
     Err { err: FrameError },
 }
 
-struct DrainedFrames {
-    frames: Vec<str>,
-    error: Option<FrameError>,
-}
-
-fn drain_ready_frames(mut reader: FrameReader, move first: str) -> DrainedFrames {
-    let frames: Vec<str> = [first]
+/// Appends every complete frame that `reader` already holds. Returns the error that ended the scan.
+fn pop_ready_frames(mut reader: FrameReader, mut frames: Vec<str>) -> Option<FrameError> {
     loop {
         let step: DrainStep = try {
             match reader.try_pop()? {
@@ -772,10 +767,39 @@ fn drain_ready_frames(mut reader: FrameReader, move first: str) -> DrainedFrames
         }
         match step {
             DrainStep.More { body } => frames.push(body),
-            DrainStep.Done => return DrainedFrames { frames, error: Option.None },
-            DrainStep.Err { err } => return DrainedFrames { frames, error: Option.Some(err) },
+            DrainStep.Done => return Option.None,
+            DrainStep.Err { err } => return Option.Some(err),
         }
     }
+}
+
+/// Longest run of document notifications that waits for one check.
+priv const MAX_DOCUMENT_RUN: u64 = 256u64
+
+/// Whether a frame opens, changes, saves or closes a document.
+priv fn is_document_frame(frame: str) -> bool {
+    frame.contains("\"textDocument/did")
+}
+
+priv fn is_document_event(ev: LspEvent) -> bool {
+    match ev {
+        LspEvent.Action { action } => match action {
+            LspAction.DidOpen { .. } | LspAction.DidChange { .. } | LspAction.DidSave { .. } | LspAction.DidClose { .. } => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Whether each event needs its check now. A check covers the whole workspace and reports on every
+/// open document, so in a run of document events only the last one needs it.
+priv fn checks_due(events: Vec<LspEvent>) -> Vec<bool> {
+    let due: Vec<bool> = Vec.with_capacity<bool>(events.len())
+    for i in 0..events.len() {
+        let followed: bool = i + 1u64 < events.len() && is_document_event(events[i + 1u64])
+        due.push(!(followed && is_document_event(events[i])))
+    }
+    due
 }
 
 priv fn take_matching_in_flight(
@@ -954,25 +978,42 @@ priv fn apply_after_action(
 /// Runs the LSP request loop over `std.sys.Stdio` until `exit` or EOF, draining already-buffered
 /// frames into `Server.step_batch` so burst `didChange` edits coalesce before checking.
 ///
+/// `waiting` tells whether the client sends more input within a moment. While a run of document
+/// notifications arrives, the loop collects it. `handle` gets `false` for each document event that
+/// another one follows directly: it records the document and leaves the check to the last one.
+///
 /// Marked `@inline` so `handle` inherits the caller's service environment (for example
 /// `std.os.Libc`, `std.sys.Fs`, `std.sys.Unix`, or `std.sys.Process`).
 ///
 /// Returns `0` when terminated cleanly after `shutdown`, and `1` otherwise.
 @inline
-pub fn run_stdio(mut s: Server, handle: |move LspAction| -> LspReply from { handle }) -> u8 needs { std.sys.Stdio } fails { FrameError, std.sys.IoError } {
+pub fn run_stdio(
+    mut s: Server,
+    waiting: || -> bool from { waiting },
+    handle: |move LspAction, bool| -> LspReply from { handle },
+) -> u8 needs { std.sys.Stdio } fails { FrameError, std.sys.IoError } {
     let reader: FrameReader = FrameReader.new()
     while !(s.phase is ServerPhase.Exited) && !s.exit_queued {
         match read_stdio_frame(mut reader)? {
             .Some(first) => {
-                let drained: DrainedFrames = drain_ready_frames(mut reader, first)
-                let DrainedFrames { frames, error } = move drained
+                let frames: Vec<str> = [first]
+                let error: Option<FrameError> = pop_ready_frames(mut reader, mut frames)
+                // A pipe holds 64 KiB, so one read often returns only a part of the run.
+                while error is .None && frames.len() < MAX_DOCUMENT_RUN && is_document_frame(frames[frames.len() - 1u64]) && waiting() {
+                    if std.sys.Stdio.read_in(mut reader.buf)? == 0u64 { break }
+                    error = pop_ready_frames(mut reader, mut frames)
+                }
                 let events: Vec<LspEvent> = s.step_batch(frames)
+                let due: Vec<bool> = checks_due(events)
+                let at: u64 = 0u64
                 for ev in move events {
+                    let check: bool = due[at]
+                    at += 1u64
                     match move ev {
                         LspEvent.Send { frame } => write_stdio_frame(frame)?,
                         LspEvent.Action { action } => {
                             let close_uri: Option<str> = action_close_uri(action)
-                            let replies: Vec<str> = apply_after_action(mut s, handle(move action), move close_uri)
+                            let replies: Vec<str> = apply_after_action(mut s, handle(move action, check), move close_uri)
                             for reply in replies {
                                 write_stdio_frame(reply)?
                             }
