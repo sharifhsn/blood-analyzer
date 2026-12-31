@@ -18,6 +18,13 @@ function summarize(text) {
   return result
 }
 
+function shorten(label) {
+  if (label.length <= 85) return label
+  const code = label.charCodeAt(81)
+  // Do not cut a surrogate pair in half.
+  return label.slice(0, code >= 0xd800 && code <= 0xdbff ? 81 : 82) + '…'
+}
+
 function register(client, folder) {
   const vscode = require('vscode')
   return vscode.languages.registerInlayHintsProvider({
@@ -41,7 +48,7 @@ function register(client, folder) {
         const parts = summarize(hover?.contents?.value || '')
         if (!parts.length) continue
         const label = parts.join(' · ')
-        const hint = new vscode.InlayHint(line.range.end,label.length>85?label.slice(0,82)+'…':label)
+        const hint = new vscode.InlayHint(line.range.end,shorten(label))
         hint.paddingLeft = true
         hint.tooltip = parts.join('\n')
         hints.push(hint)
@@ -50,4 +57,4 @@ function register(client, folder) {
     }
   })
 }
-module.exports = {register,summarize}
+module.exports = {register,summarize,shorten}

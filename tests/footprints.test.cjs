@@ -2,7 +2,7 @@ const {test} = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const {summarize} = require('../vscode/footprints.cjs')
+const {summarize,shorten} = require('../vscode/footprints.cjs')
 
 for (const [name, expected] of [
   ['mutation', ['may change inbox.reads']],
@@ -32,4 +32,12 @@ test('ignores non-function hovers and unrelated Markdown', () => {
   assert.deepEqual(summarize(''), [])
   assert.deepEqual(summarize('**May change** `inbox.reads`'), [])
   assert.deepEqual(summarize('```blood\npub struct Inbox\n```\n\n**May change** `x`'), [])
+})
+
+test('shortens long hints without splitting a character', () => {
+  assert.equal(shorten('a'.repeat(85)), 'a'.repeat(85))
+  assert.equal(shorten('a'.repeat(86)), 'a'.repeat(82) + '…')
+  const cut = shorten('a'.repeat(81) + '🌱' + 'b'.repeat(10))
+  assert.ok(cut.isWellFormed())
+  assert.equal(cut, 'a'.repeat(81) + '…')
 })
