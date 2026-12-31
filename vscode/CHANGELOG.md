@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Changing several files at once, as a rename does, runs one check instead of one per file. The false errors that appeared between those checks are gone. Thanks to @DavidT58.
+- Shortened VS Code hints keep emoji whole. Thanks to @albatrossflyon-coder, who also added tests for read-only hovers and long ownership lists.
+- Hover and Go to Definition work on variables inside strings, such as `"hi $name"`.
+- Completion offers the operations of standard library services such as `std.sys.Stdio` before you write `needs`, and suggests variables in scope after a trailing space.
+- Loop variables over a range show their type in completion.
+
 ## 0.5.0
 
 - Completion ranks visible names by spelling, expected type and scope. It offers missing fields and match arms, understands initials, and inserts call arguments with `mut` and `move`.
