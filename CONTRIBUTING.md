@@ -22,7 +22,7 @@ Small fixes and regression tests are welcome. For a bigger change, describe the 
 
 ## Native server
 
-Install Git 2.23+, Python 3.9+, curl and tar. Use Xcode Command Line Tools on Apple Silicon or Clang 16+ on Linux x86-64 or ARM64. See [Blood’s platform requirements](https://github.com/anomalyco/blood/tree/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309#get-started).
+Install Git 2.23+, Python 3.9+, curl and tar. On Apple Silicon, use Xcode Command Line Tools with Apple Clang 17+. On Linux, use Clang 16+ for x86-64 or Clang 18+ for ARM64. See [Blood’s platform requirements](https://github.com/anomalyco/blood/tree/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309#get-started).
 
 ```sh
 git switch -c my-change
