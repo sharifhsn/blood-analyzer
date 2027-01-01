@@ -112,18 +112,18 @@ priv struct PendingRequest {
 
 /// In-memory protocol state for one LSP session.
 pub struct Server {
-    phase: ServerPhase,
-    encoding: PositionEncoding,
-    server_name: str,
-    server_version: str,
-    root_uri: Option<str>,
-    docs: OpenDocs,
-    published: Map<str, PublishDiagnosticsParams>,
+    pub phase: ServerPhase,
+    pub encoding: PositionEncoding,
+    pub server_name: str,
+    pub server_version: str,
+    pub root_uri: Option<str>,
+    pub docs: OpenDocs,
+    pub published: Map<str, PublishDiagnosticsParams>,
     priv in_flight: Map<RpcId, PendingRequest>,
     priv next_token: u64 = 1u64,
     priv snippets: bool = false,
     priv related_information: bool = false,
-    exit_code: u8,
+    pub exit_code: u8,
     priv exit_queued: bool = false,
     priv last_shown_error: Option<(MessageType, str)> = .None,
 }
@@ -230,11 +230,11 @@ priv fn action_event(move action: LspAction) -> Vec<LspEvent> {
     [LspEvent.Action { action }]
 }
 
-fn single_err_reply(move id: RpcId, code: i32, move message: str) -> Vec<LspEvent> {
+priv fn single_err_reply(move id: RpcId, code: i32, move message: str) -> Vec<LspEvent> {
     send_event(encode_rpc_response(rpc_err(id, code, message)))
 }
 
-fn is_valid_json_value(text: str) -> bool {
+priv fn is_valid_json_value(text: str) -> bool {
     (try std.json.decode<std.json.Value>(text)) is .Ok
 }
 
@@ -287,7 +287,7 @@ priv fn select_root_uri(
     fallback
 }
 
-fn handle_initialize(mut s: Server, move id: RpcId, params_json: str) -> Vec<LspEvent> {
+priv fn handle_initialize(mut s: Server, move id: RpcId, params_json: str) -> Vec<LspEvent> {
     let body: str = if params_json == "" || params_json == "null" { "{}" } else { params_json.clone() }
     let params = std.json.decode<InitializeParams>(body) ??
         return single_err_reply(id, ERR_INVALID_PARAMS, "invalid initialize params")
@@ -374,7 +374,7 @@ priv fn collect_open_docs(docs: OpenDocs) -> Vec<OpenDoc> {
     out
 }
 
-fn handle_request(mut s: Server, move id: RpcId, method: str, params_json: str) -> Vec<LspEvent> {
+priv fn handle_request(mut s: Server, move id: RpcId, method: str, params_json: str) -> Vec<LspEvent> {
     if method == "initialize" {
         return single_err_reply(id, ERR_INVALID_REQUEST, "server is already initialized")
     }
@@ -581,7 +581,7 @@ priv enum BatchSlot {
     Parsed { msg: RpcMessage },
 }
 
-fn is_valid_init_request(msg: RpcMessage) -> bool {
+priv fn is_valid_init_request(msg: RpcMessage) -> bool {
     if msg.jsonrpc != JSONRPC_VERSION || msg.id == "" || msg.method != "initialize" {
         return false
     }
@@ -748,14 +748,14 @@ pub fn Server.step_batch(mut s: Server, messages: Vec<str>) -> Vec<LspEvent> {
     out
 }
 
-enum DrainStep {
+priv enum DrainStep {
     More { body: str },
     Done,
     Err { err: FrameError },
 }
 
 /// Appends every complete frame that `reader` already holds. Returns the error that ended the scan.
-fn pop_ready_frames(mut reader: FrameReader, mut frames: Vec<str>) -> Option<FrameError> {
+priv fn pop_ready_frames(mut reader: FrameReader, mut frames: Vec<str>) -> Option<FrameError> {
     loop {
         let step: DrainStep = try {
             match reader.try_pop()? {

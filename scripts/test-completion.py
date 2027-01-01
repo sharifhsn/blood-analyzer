@@ -17,7 +17,7 @@ pub struct Size {
 pub struct Panel { pub size: Size, pub tags: Vec<str> }
 pub enum LoadError { Missing, TooBig { limit: u64 } }
 pub trait Measured { fn total(t: Self) -> u64 }
-pub impl Measured for Panel { fn total(t: Self) -> u64 { t.size.width } }
+impl Measured for Panel { fn total(t: Self) -> u64 { t.size.width } }
 """
 # Body up to the cursor, a label that must be offered, and its detail (None: any).
 CASES = [

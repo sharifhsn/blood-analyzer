@@ -7,6 +7,7 @@
 - Hover and Go to Definition work on variables inside strings, such as `"hi $name"`.
 - Completion offers the operations of standard library services such as `std.sys.Stdio` before you write `needs`, and suggests variables in scope after a trailing space.
 - Loop variables over a range show their type in completion.
+- Completion follows the new `impl` rules in Blood 0.0.29. It no longer suggests `impl` after `pub`, or `pub` and `priv` inside an `impl` or `layer`.
 
 ## 0.5.0
 

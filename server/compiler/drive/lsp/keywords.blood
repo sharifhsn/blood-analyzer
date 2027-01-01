@@ -8,7 +8,7 @@ namespace blood.drive;
 priv const LSP_KEYWORD_KIND: u32 = 14
 
 priv const LSP_ITEM_WORDS: str = "namespace pub priv fn struct enum const test prop trait impl service layer bundle type linear extern shareable"
-priv const LSP_EXPORT_WORDS: str = "fn struct enum const trait impl service layer bundle type linear extern shareable"
+priv const LSP_EXPORT_WORDS: str = "fn struct enum const trait service layer bundle type linear extern shareable"
 priv const LSP_VALUE_WORDS: str = "if match loop try fail provide scope all race race_ok with_timeout true false"
 priv const LSP_STATEMENT_WORDS: str = "let for while return break continue assert fork defer errdefer"
 priv const LSP_TYPE_WORDS: str = "view Self buf simd"
@@ -316,14 +316,18 @@ priv fn lsp_keywords_at(before: str) -> str {
             if word == "extern" { return "service" }
             if word == "shareable" { return "service extern" }
             if word == "where" { return "self true false" }
-            if word == "pub" || word == "priv" { return if level.place is .Member { "fn" } else { LSP_EXPORT_WORDS } }
+            // An impl is as visible as its trait and type, so only `priv` can precede it.
+            if word == "pub" || word == "priv" {
+                if level.place is .Member { return "fn" }
+                return if word == "priv" { "$LSP_EXPORT_WORDS impl" } else { LSP_EXPORT_WORDS }
+            }
             let out = ""
             if level.head == "fn" && level.header { out.push("needs fails requires ensures ") }
             else if level.head == "impl" { out.push("for ") }
             else if level.head == "service" { out.push("default ") }
             else if level.head == "type" || level.head == "prop" { out.push("where ") }
             if starts && level.place is .Item { out.push(LSP_ITEM_WORDS) }
-            else if starts { out.push(if level.opener == "layer" { "pub priv fn let defer errdefer" } else { "pub priv fn" }) }
+            else if starts { out.push(if level.opener == "layer" { "fn let defer errdefer" } else if level.opener == "impl" { "fn" } else { "pub priv fn" }) }
             out
         }
         .Field => if types { LSP_TYPE_WORDS } else if starts || prev is .Punct { p: .Comma } { "pub priv" } else { "" }
