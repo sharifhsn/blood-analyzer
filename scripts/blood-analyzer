@@ -14,7 +14,7 @@ for arg; do
   [ "$arg" = --stdio ] || set -- "$@" "$arg"
 done
 case "${1-}" in
-  --version|-V) echo "Blood Analyzer 0.5.0"; exec "$here/blood" --version ;;
+  --version|-V) echo "Blood Analyzer 0.6.0"; exec "$here/blood" --version ;;
   lsp) shift ;;
 esac
 exec "$here/blood" lsp "$@"

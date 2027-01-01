@@ -62,7 +62,7 @@ code --install-extension sharifhsn.blood-analyzer
 
 Use **Go to Definition** on `Vec` or `get_view` to read the declaration from the server’s own standard library. The extension watches Blood files and lint configuration in your project while preserving unsaved buffers.
 
-Enable `bloodAnalyzer.functionHints` for declarations, `bloodAnalyzer.callHints` for individual calls and `bloodAnalyzer.referenceLens` for clickable reference counts. Disable other Blood language servers if you see duplicate results. The extension verifies the server archive’s SHA-256 digest and keeps the compiler in its own storage. [Offline setup and commands](vscode/README.md) · [Download the VSIX](https://github.com/sharifhsn/blood-analyzer/releases/download/v0.5.0/blood-analyzer-0.5.0.vsix)
+Enable `bloodAnalyzer.functionHints` for declarations, `bloodAnalyzer.callHints` for individual calls and `bloodAnalyzer.referenceLens` for clickable reference counts. Disable other Blood language servers if you see duplicate results. The extension verifies the server archive’s SHA-256 digest and keeps the compiler in its own storage. [Offline setup and commands](vscode/README.md) · [Download the VSIX](https://github.com/sharifhsn/blood-analyzer/releases/download/v0.6.0/blood-analyzer-0.6.0.vsix)
 
 <details>
 <summary>VS Code quick fixes and screenshots</summary>
@@ -97,7 +97,7 @@ Hover a function to see the fields it reads and the ones it may change.
 
 ### Zed
 
-Unpack the [Zed extension source](https://github.com/sharifhsn/blood-analyzer/releases/download/v0.5.0/blood-analyzer-zed-0.5.0.zip). In **Install Dev Extension**, choose the folder containing `extension.toml`. Zed needs Rust to build the adapter. [Zed setup](zed/README.md)
+Unpack the [Zed extension source](https://github.com/sharifhsn/blood-analyzer/releases/download/v0.6.0/blood-analyzer-zed-0.6.0.zip). In **Install Dev Extension**, choose the folder containing `extension.toml`. Zed needs Rust to build the adapter. [Zed setup](zed/README.md)
 
 ### Neovim and Helix
 
@@ -108,12 +108,12 @@ Install the standalone server, then add the [Neovim or Helix config](docs/editor
 On Apple Silicon or Linux x86-64, review the [installer](scripts/install.sh) and run it in a terminal.
 
 ```sh
-curl -fsSLO https://github.com/sharifhsn/blood-analyzer/releases/download/v0.5.0/install.sh
+curl -fsSLO https://github.com/sharifhsn/blood-analyzer/releases/download/v0.6.0/install.sh
 sh install.sh
 "$HOME/.local/bin/blood-analyzer" --version
 ```
 
-Set your editor’s LSP command to `blood-analyzer` with no arguments. The installer checks the archive and adds a launcher to `~/.local/bin`. It leaves your existing `blood` command alone. Keep the launcher, compiler and `std-store` together for manual installs. The 0.5.0 release targets Blood 0.0.28. macOS builds are not notarized.
+Set your editor’s LSP command to `blood-analyzer` with no arguments. The installer checks the archive and adds a launcher to `~/.local/bin`. It leaves your existing `blood` command alone. Keep the launcher, compiler and `std-store` together for manual installs. The 0.6.0 release targets Blood 0.0.30. macOS builds are not notarized.
 
 ## Contribute
 
@@ -131,4 +131,4 @@ The command fetches the pinned upstream sources and a matching compiler if neede
 
 Independent project maintained by [Sharif](https://github.com/sharifhsn). Copyright © 2026 Sharif (sharifhsn) for Blood Analyzer additions and © 2026 Anomaly for Blood, its standard library and original editor support. Development included AI assistance.
 
-[MIT license](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md) · [Upstream base](https://github.com/anomalyco/blood/tree/c3b7430d145ebedb7248e0b92a86780d14c8c211) · [Full compiler source for 0.1.0](https://github.com/sharifhsn/blood/tree/460e551fb4ce97c3ffa1bd0137df09f127a8196c)
+[MIT license](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md) · [Upstream base](https://github.com/anomalyco/blood/tree/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309) · [Full compiler source for 0.1.0](https://github.com/sharifhsn/blood/tree/460e551fb4ce97c3ffa1bd0137df09f127a8196c)

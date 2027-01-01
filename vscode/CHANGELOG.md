@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
+
+Updated the native server and standard library to Blood 0.0.30.
 
 - Changing several files at once, as a rename does, runs one check instead of one per file. The false errors that appeared between those checks are gone. Thanks to @DavidT58.
 - Shortened VS Code hints keep emoji whole. Thanks to @albatrossflyon-coder, who also added tests for read-only hovers and long ownership lists.
